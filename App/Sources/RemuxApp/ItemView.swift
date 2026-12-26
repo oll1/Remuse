@@ -59,6 +59,7 @@ struct ItemView: View {
     private var updates: some View {
         Section("Changes") {
             ForEach(item.nameChanges, id: \.track) { LabeledContent("Audio name", value: "\($0.old) → \($0.new)") }
+            if item.needsTrackNames { LabeledContent("Track names", value: "will be shown in more players") }
             if let chapters = item.chapters { LabeledContent("Chapters", value: "all \(chapters.count) are restored") }
             ForEach(item.tagChanges.filter { $0.key != "synopsis" }) { change in
                 LabeledContent(change.label) { Text(change.text).lineLimit(2) }

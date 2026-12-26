@@ -150,6 +150,7 @@ public struct Converter: Sendable {
             report(.init(step: "Converting Dolby Vision"))
             try await DolbyVisionMP4.convert(target, from: source.url, in: work)
         }
+        try TrackNames.write(to: target)
         try? fm.removeItem(at: download)
         try await verify(target)
         // Before copying, because reading everything back from a slow drive takes long
@@ -246,7 +247,8 @@ public struct Converter: Sendable {
         // With subtitles ffmpeg picks a time unit so fine that chapters after a few minutes overflow
         a += ["-map_chapters", "0", "-movie_timescale", "48000", "-movflags", "+faststart", "-map_metadata:g", "-1"]
         for tag in settings.tags + ["hd_video=\(info.resolutionFlag)"] { a += ["-metadata", tag] }
-        return a + ["-f", "mp4", "-y", output.path]
+        let names = audio.map { $0.isCopied ? $0.track.copiedName : $0.track.convertedName(settings.audioFormat) } + subtitles.map(\.track.name)
+        return a + ["-metadata", TrackNames.placeholder(for: names), "-f", "mp4", "-y", output.path]
     }
 
     // MARK: Steps

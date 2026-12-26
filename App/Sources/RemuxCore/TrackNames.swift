@@ -1,0 +1,71 @@
+import Foundation
+
+/// Names of audio and subtitle tracks such as "ALAC 5.1". ffmpeg only writes them to a field that many players don't read,
+/// so two tracks in the same language look the same there. This adds the fields of Apple's players and of players based on ffmpeg.
+enum TrackNames {
+    static let unsupported = RemuxError("The structure of this MP4 is not supported.")
+
+    /// The index with the additional fields, or nil when nothing is missing
+    static func added(to index: Data) throws -> Data? {
+        guard let moov = MP4Index.boxes(index, 0..<index.count).first, moov.type == "moov" else { throw unsupported }
+        func child(_ b: MP4Index.Box, _ type: String) -> MP4Index.Box? { MP4Index.boxes(index, b.body..<b.end).first { $0.type == type } }
+        func copy(_ b: MP4Index.Box) -> Data { index[b.start..<b.end] }
+        func name(_ track: MP4Index.Box, _ kinds: [String]) -> Data? {
+            guard track.type == "trak", let h = child(track, "mdia").flatMap({ child($0, "hdlr") }), h.end - h.body >= 12,
+                kinds.contains(String(decoding: index[h.body + 8..<h.body + 12], as: UTF8.self)), let name = child(track, "udta").flatMap({ child($0, "name") })
+            else { return nil }
+            // Unused bytes at the end are zero, see AudioNames
+            let text = Data(index[name.body..<name.end].prefix { $0 != 0 })
+            return text.isEmpty || text.count > 1000 ? nil : text
+        }
+        let parts = MP4Index.boxes(index, moov.body..<moov.end)
+        // A single subtitle track needs no name besides its language
+        let kinds = parts.filter { name($0, ["sbtl"]) != nil }.count > 1 ? ["soun", "sbtl"] : ["soun"]
+        var isMissing = false, content = Data()
+        for part in parts {
+            guard let name = name(part, kinds), let user = child(part, "udta"), child(user, "titl") == nil else { content += copy(part); continue }
+            isMissing = true
+            let english = MP4Index.bytes(UInt16(5 << 10 | 14 << 5 | 7))
+            var fields = Data(index[user.body..<user.end])
+            // Players based on ffmpeg. The first letter is one byte, not UTF-8.
+            if !MP4Index.boxes(index, user.body..<user.end).contains(where: { index[$0.start + 4..<$0.start + 8].elementsEqual([0xA9] + "nam".utf8) }) {
+                fields += MP4Index.bytes(UInt32(name.count + 12)) + Data([0xA9] + "nam".utf8) + MP4Index.bytes(UInt16(name.count)) + english + name
+            }
+            // Apple
+            fields += MP4Index.box("titl", Data(count: 4) + english + name + Data(count: 1))
+            content += MP4Index.box("trak", MP4Index.boxes(index, part.body..<part.end).reduce(Data()) { $0 + ($1.start == user.start ? MP4Index.box("udta", fields) : copy($1)) })
+        }
+        return isMissing ? MP4Index.box("moov", content) : nil
+    }
+
+    /// For finished MP4s
+    static func areMissing(in url: URL) async -> Bool {
+        guard Metadata.isSupported(url) else { return false }
+        return await Task.detached {
+            guard let file = try? FileHandle(forReadingFrom: url) else { return false }
+            defer { try? file.close() }
+            guard let (index, _) = try? MP4Index.read(file) else { return false }
+            return (try? added(to: index)) != nil
+        }.value
+    }
+
+    // MARK: New MP4s
+
+    /// A tag that keeps room in the index, so that it can stay at the start of the file
+    static func placeholder(for names: [String]) -> String { "comment=" + String(repeating: "-", count: names.reduce(64) { $0 + 2 * $1.utf8.count + 32 }) }
+
+    /// Puts the names into the room of the placeholder
+    static func write(to mp4: URL) throws {
+        let file = try FileHandle(forUpdating: mp4)
+        defer { try? file.close() }
+        let (old, position) = try MP4Index.read(file)
+        let named = try added(to: old) ?? old
+        var new = try Metadata.apply([.init(key: "comment", value: "")], to: named)
+        let room = old.count - new.count
+        guard room == 0 || room >= 8 else { throw unsupported }
+        if room > 0 { new = MP4Index.box("moov", new.dropFirst(8) + MP4Index.box("free", Data(count: room - 8))) }
+        try file.seek(toOffset: position)
+        try file.write(contentsOf: new)
+        try file.synchronize()
+    }
+}

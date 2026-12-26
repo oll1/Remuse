@@ -94,6 +94,8 @@ final class QueueItem: Identifiable {
 
     /// Wrong audio names of a finished MP4
     var nameChanges: [AudioNames.Change] = []
+    /// A finished MP4 has track names that some players don't show yet
+    var needsTrackNames = false
     /// The right chapters of a finished MP4, when its chapter track is broken
     var chapters: [ChapterRepair.Chapter]?
     /// Settings as they are stored in the MP4
@@ -102,7 +104,7 @@ final class QueueItem: Identifiable {
         guard let info, let stored else { return [] }
         return Metadata.changes(for: info, settings: settings, base: stored)
     }
-    var hasUpdates: Bool { !nameChanges.isEmpty || chapters != nil || !tagChanges.isEmpty }
+    var hasUpdates: Bool { !nameChanges.isEmpty || needsTrackNames || chapters != nil || !tagChanges.isEmpty }
     /// MP4s can be updated instead of converted
     var canUpdate: Bool { stored != nil }
     var onlyUpdates = false
@@ -271,6 +273,7 @@ final class QueueModel {
             item.checkedTracks = Set(info.subtitles.map(\.id).filter { item.store.load(track: $0) != nil })
             item.nameChanges = AudioNames.changes(for: info)
             item.chapters = await ChapterRepair.needed(for: item.url)
+            item.needsTrackNames = await Metadata.needsTrackNames(item.url)
             item.onlyUpdates = isFinished
             item.info = info
             item.outputFolder = Preferences.outputFolder(for: item.settings.kind) ?? item.outputFolder
@@ -656,7 +659,7 @@ final class QueueModel {
             do {
                 let settings = item.settings
                 item.info = try await Metadata.update(item.url, item.tagChanges)
-                (item.stored, item.nameChanges, item.chapters) = (settings, [], nil)
+                (item.stored, item.nameChanges, item.chapters, item.needsTrackNames) = (settings, [], nil, false)
                 item.state = .updated(item.url)
             } catch { item.state = Task.isCancelled ? .ready : .failed(error.localizedDescription) }
             return

@@ -2,6 +2,9 @@ import Foundation
 
 /// Tags of finished MP4s, changed without rewriting the file
 public enum Metadata {
+    /// Whether some players can't show the names of the tracks yet
+    public static func needsTrackNames(_ url: URL) async -> Bool { await TrackNames.areMissing(in: url) }
+
     /// An empty value removes the tag
     public struct Change: Sendable, Equatable, Identifiable {
         public let key: String, value: String
@@ -92,12 +95,12 @@ public enum Metadata {
     /// Returns the file as it is now.
     public static func update(_ url: URL, _ changes: [Change]) async throws -> MediaInfo {
         _ = try await AudioNames.fix(MediaInfo.read(url))
-        let before = try await MediaInfo.read(url), chapters = await ChapterRepair.needed(for: url) != nil
-        guard chapters || !changes.isEmpty else { return before }
+        let before = try await MediaInfo.read(url), chapters = await ChapterRepair.needed(for: url) != nil, names = await TrackNames.areMissing(in: url)
+        guard chapters || names || !changes.isEmpty else { return before }
         let undo = try await Task.detached {
             try MP4Index.replace(in: url) { index, end in
                 let fixed = try chapters ? ChapterRepair.corrected(index, at: end) : (Data(), index)
-                return (fixed.0, try apply(changes, to: fixed.1))
+                return (fixed.0, try apply(changes, to: TrackNames.added(to: fixed.1) ?? fixed.1))
             }
         }.value
         do {
@@ -123,6 +126,7 @@ public enum Metadata {
         "description": (Array("desc".utf8), .text), "synopsis": (Array("ldes".utf8), .text), "network": (Array("tvnn".utf8), .text),
         "show": (Array("tvsh".utf8), .text), "episode_id": (Array("tven".utf8), .text), "season_number": (Array("tvsn".utf8), .number),
         "episode_sort": (Array("tves".utf8), .number), "media_type": (Array("stik".utf8), .byte), "hd_video": (Array("hdvd".utf8), .byte),
+        "comment": ([0xA9] + "cmt".utf8, .text),  // only a placeholder, see TrackNames
     ]
 
     private static func box(_ type: [UInt8], _ content: Data) -> Data { MP4Index.bytes(UInt32(content.count + 8)) + Data(type) + content }

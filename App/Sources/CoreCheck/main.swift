@@ -854,6 +854,46 @@ do {
     check("text", AudioSize.text(1_682_580_805) == "1.7 GB" && AudioSize.text(368_900_000) == "369 MB" && AudioSize.text(999_000_000) == "1.0 GB")
 }
 
+print("Track names")
+do {
+    let mkv = file("tracks.mkv"), base = file("tracks")
+    try fm.createDirectory(at: base, withIntermediateDirectories: true)
+    let texts = [file("full.srt"), file("signs.srt")]
+    for t in texts { try "1\n00:00:01,000 --> 00:00:02,000\nHello\n".write(to: t, atomically: true, encoding: .utf8) }
+    try await ProcessRunner.run(Tools.locate("ffmpeg"), ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=d=6:s=320x180:r=24", "-f", "lavfi", "-i", "anoisesrc=d=6:r=48000", "-i", texts[0].path, "-i", texts[1].path, "-filter_complex", "[1:a]pan=5.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0[x]", "-map", "0:v", "-map", "[x]", "-map", "2", "-map", "3", "-c:v", "libx264", "-c:a", "truehd", "-strict", "-2", "-c:s", "srt", "-metadata:s:a:0", "language=eng", "-metadata:s:s:0", "language=eng", "-metadata:s:s:0", "title=Full", "-metadata:s:s:1", "language=eng", "-metadata:s:s:1", "title=Zeichen für Öl", mkv.path]) { _ in }
+    func titles(_ u: URL, _ kind: String) async throws -> [String] {
+        try await ProcessRunner.output(Tools.locate("ffprobe"), ["-v", "error", "-select_streams", kind, "-show_entries", "stream_tags=title", "-of", "csv=p=0", u.path]).split(separator: "\n").map(String.init)
+    }
+    func apple(_ u: URL, _ kind: AVMediaCharacteristic) async throws -> [String] {
+        try await AVURLAsset(url: u).loadMediaSelectionGroup(for: kind)?.options.map { $0.displayName(with: Locale(identifier: "en")) }.filter { !$0.hasSuffix(" Forced") } ?? []  // Apple lists each subtitle track twice
+    }
+    let info = try await MediaInfo.read(mkv)
+    var s = JobSettings.suggested(for: info)
+    (s.title, s.description, s.keepsTrueHD) = ("Tracks", String(repeating: "Long description. ", count: 30), true)
+    let made = try await Converter(info: info, settings: s, outputFolder: base, replaceExisting: true) { _ in }.run()
+    let audio = try await apple(made.file, .audible), subtitles = try await apple(made.file, .legible)
+    check("audio names for Apple", audio == ["ALAC 5.1 - English", "TrueHD 5.1 - English"], "\(audio)")
+    check("subtitle names for Apple", subtitles.count == 2 && zip(subtitles, ["Full", "Zeichen für Öl"]).allSatisfy { $0.contains($1) }, "\(subtitles)")
+    let others = try await titles(made.file, "a") + titles(made.file, "s")
+    check("names for other players", others == ["ALAC 5.1", "TrueHD 5.1", "Full", "Zeichen für Öl"], "\(others)")
+    let content = try Data(contentsOf: made.file), moov = content.range(of: Data("moov".utf8))!.lowerBound, mdat = content.range(of: Data("mdat".utf8))!.lowerBound
+    check("index stays at the start", moov < mdat)
+    let tags = try await MediaInfo.read(made.file).tags
+    check("placeholder is gone", tags["comment"] == nil && tags["synopsis"] == s.description.trimmingCharacters(in: .whitespaces) && made.quality.isIdentical, "\(tags)")
+    let isComplete = await !Metadata.needsTrackNames(made.file)
+    check("nothing to add", isComplete)
+
+    // As made by older versions
+    let old = file("old names.mp4")
+    try await ProcessRunner.run(Tools.locate("ffmpeg"), ["-v", "error", "-y", "-i", mkv.path, "-map", "0:v", "-map", "0:a", "-map", "0:a", "-map", "0:s:0", "-c:v", "copy", "-c:a", "alac", "-c:s", "mov_text", "-metadata:s:a:0", "title=First", "-metadata:s:a:1", "title=Second", "-metadata", "title=Old", old.path]) { _ in }
+    func hash(_ u: URL) async throws -> String { try await ProcessRunner.output(Tools.locate("ffmpeg"), ["-v", "error", "-i", u.path, "-map", "0", "-c", "copy", "-f", "streamhash", "-"]) }
+    let before = try await apple(old, .audible), hashBefore = try await hash(old), isMissing = await Metadata.needsTrackNames(old)
+    _ = try await Metadata.update(old, [])
+    let after = try await apple(old, .audible), single = try await apple(old, .legible), hashAfter = try await hash(old), isDone = await !Metadata.needsTrackNames(old)
+    check("finished MP4s are updated", isMissing && isDone && before != after && after.map { $0.components(separatedBy: " - ")[0] } == ["First", "Second"] && hashBefore == hashAfter, "\(before) \(after)")
+    check("one subtitle track keeps its language as name", single.count == 1 && !single[0].contains("Full"), "\(single)")
+}
+
 // MARK: Quality check and season folders
 print("Quality check")
 do {
