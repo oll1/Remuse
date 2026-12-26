@@ -1,0 +1,351 @@
+import CryptoKit
+import Foundation
+
+public struct ConversionProgress: Sendable, Equatable {
+    public var step: String, detail: String
+    public var fraction: Double
+    public var secondsLeft: Double?
+    public init(step: String, detail: String = "", fraction: Double = 0, secondsLeft: Double? = nil) {
+        self.step = step; self.detail = detail; self.fraction = min(1, max(0, fraction)); self.secondsLeft = secondsLeft
+    }
+
+    static func timed(_ step: String, _ detail: String, _ fraction: Double, since start: Date) -> ConversionProgress {
+        let elapsed = Date().timeIntervalSince(start)
+        let left = fraction > 0.01 && fraction < 1 && elapsed > 3 ? elapsed * (1 - fraction) / fraction : nil
+        return .init(step: step, detail: detail, fraction: fraction, secondsLeft: left)
+    }
+}
+
+enum FFmpeg {
+    /// `frames` is the number of video frames when video is written, which is more exact than the time.
+    static func run(
+        _ arguments: [String], step: String, length: Double, frames: Double = 0, report: @escaping @Sendable (ConversionProgress) -> Void
+    ) async throws {
+        final class State: @unchecked Sendable { var time = 0.0, size = 0.0 }
+        let state = State(), start = Date()
+        report(.init(step: step, detail: "Starting"))
+        try await ProcessRunner.run(Tools.locate("ffmpeg"), ["-nostdin", "-nostats", "-progress", "pipe:1"] + arguments) { line in
+            let p = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            guard p.count == 2 else { return }
+            switch p[0] {
+            case "frame": if frames > 0, let f = Double(p[1]) { state.time = min(1, f / frames) * length }
+            case "out_time_us": if frames <= 0, let t = Double(p[1]) { state.time = t / 1e6 }
+            case "total_size": state.size = Double(p[1]) ?? 0
+            case "progress":
+                let fraction = length > 0 ? state.time / length : 0
+                var detail = "\(formatDuration(state.time)) of \(formatDuration(length))"
+                if frames > 0, state.size > 0 { detail += String(format: " · %.2f GB", state.size / 1e9) }
+                if fraction > 0.995 { detail += " · finishing file" }
+                report(.timed(step, detail, fraction, since: start))
+            default: break
+            }
+        }
+    }
+}
+
+public struct ConversionResult: Sendable, Equatable {
+    public let file: URL
+    public let quality: QualityCheck
+    public var original = Original.kept
+    /// To be run when there is time for it, only for a file that was copied to another drive
+    public var copyCheck: CopyCheck?
+}
+
+/// Not a failure: there is nothing to do
+public struct AlreadyConverted: LocalizedError, Equatable {
+    public let file: URL
+    public var errorDescription: String? { "\(file.lastPathComponent) already exists." }
+}
+
+public struct Converter: Sendable {
+    let info: MediaInfo
+    let settings: JobSettings
+    let outputFolder: URL
+    let replaceExisting: Bool
+    /// Only when the finished MP4 is bit-identical
+    let removesOriginal: Bool
+    /// Asks for a check of all of the copy. The original is only removed after it.
+    let checksCopy: Bool
+    /// Puts episodes into "Show/Season 01" below the output folder
+    let useSeasonFolders: Bool
+    /// Corrected subtitles by track, from the editor
+    let checkedSubtitles: [Int: [SubtitleCue]]
+    let report: @Sendable (ConversionProgress) -> Void
+    /// For checks: acts as if the original and the MP4 were on another drive with this speed in MB/s
+    var pretendedSpeed: Double?
+
+    public init(
+        info: MediaInfo, settings: JobSettings, outputFolder: URL, replaceExisting: Bool, removesOriginal: Bool = false, checksCopy: Bool = false, useSeasonFolders: Bool = false, checkedSubtitles: [Int: [SubtitleCue]] = [:],
+        report: @escaping @Sendable (ConversionProgress) -> Void
+    ) {
+        self.info = info; self.settings = settings; self.outputFolder = outputFolder
+        self.replaceExisting = replaceExisting; self.removesOriginal = removesOriginal; self.checksCopy = checksCopy; self.useSeasonFolders = useSeasonFolders; self.checkedSubtitles = checkedSubtitles; self.report = report
+    }
+
+    private var length: Double { settings.testSeconds > 0 ? min(info.duration, Double(settings.testSeconds)) : info.duration }
+    private var fm: FileManager { .default }
+    private var keepsDolbyVision: Bool { settings.keepsDolbyVision && info.canKeepDolbyVision }
+
+    /// Where the MP4 goes
+    private static func output(_ settings: JobSettings, in folder: URL, useSeasonFolders: Bool) -> URL {
+        (useSeasonFolders ? SeasonFolder.resolve(settings, in: folder) : folder).appendingPathComponent(settings.fileName)
+    }
+
+    /// The MP4 that an earlier conversion with these settings made. Can take a moment on a network drive.
+    public static func existing(_ source: URL, _ settings: JobSettings, in folder: URL, useSeasonFolders: Bool) -> URL? {
+        guard settings.problem == nil else { return nil }
+        let file = output(settings, in: folder, useSeasonFolders: useSeasonFolders)
+        return FileManager.default.fileExists(atPath: file.path) && !Original.isSameFile(file, source) ? file : nil
+    }
+
+    /// Converts the file and compares the finished MP4 with the original.
+    public func run() async throws -> ConversionResult {
+        if let problem = info.videoProblem ?? settings.problem { throw RemuxError(problem) }
+        let output = Self.output(settings, in: outputFolder, useSeasonFolders: useSeasonFolders), folder = output.deletingLastPathComponent()
+        if output.standardizedFileURL == info.url.standardizedFileURL || Original.isSameFile(output, info.url) { throw RemuxError("The output would replace the source file.") }
+        if fm.fileExists(atPath: output.path) && !replaceExisting { throw AlreadyConverted(file: output) }
+        var isFolder: ObjCBool = false
+        guard fm.fileExists(atPath: outputFolder.path, isDirectory: &isFolder), isFolder.boolValue else {
+            throw RemuxError("The folder \(outputFolder.path) does not exist. Is the network drive connected?")
+        }
+
+        if keepsDolbyVision { try await DolbyVisionMP4.checkTools() }
+
+        let work = fm.temporaryDirectory.appendingPathComponent("Remuse-\(UUID().uuidString)")
+        try fm.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: work) }
+
+        let plan = try await makePlan(work)
+        // The final name only appears once the file is complete
+        let partial = folder.appendingPathComponent(".\(UUID().uuidString).partial")
+        var newFolders: [URL] = []
+        defer {
+            try? fm.removeItem(at: partial)
+            // Folders made for a conversion that failed; rmdir only removes empty ones
+            if !fm.fileExists(atPath: output.path) { for f in newFolders { rmdir(f.path) } }
+        }
+        let target = plan.writesLocally ? work.appendingPathComponent("output.mp4") : partial
+        guard Self.audio(info, settings).count == settings.audioTracks.count else { throw RemuxError("The file does not have the chosen audio track.") }
+        try checkSpace(outputFolder)
+
+        newFolders = try SeasonFolder.create(folder)
+
+        var source = info
+        let download = work.appendingPathComponent("original", isDirectory: true)
+        if plan.copiesOriginal {
+            try fm.createDirectory(at: download, withIntermediateDirectories: true)
+            source.url = download.appendingPathComponent(info.url.lastPathComponent)
+            try await copy(info.url, to: source.url, step: "Copying original to this Mac")
+        }
+
+        let subtitles = try await exportSubtitles(of: source, to: work)
+        let checksums = work.appendingPathComponent("original.txt"), audio = Self.audioInMP4(info, settings)
+        try await FFmpeg.run(
+            Self.arguments(info: source, settings: settings, subtitles: subtitles, output: target)
+                + QualityCheck.arguments(
+                    audio: audio.map { .init(id: $0.track.id, isMixedDown: $0.isMixedDown, isCopied: $0.isCopied) }, onlyPicture: keepsDolbyVision,
+                    seconds: settings.testSeconds, output: checksums.path),
+            step: "Writing MP4", length: length, frames: length * info.frameRate, report: report)
+        if keepsDolbyVision {
+            report(.init(step: "Converting Dolby Vision"))
+            try await DolbyVisionMP4.convert(target, from: source.url, in: work)
+        }
+        try? fm.removeItem(at: download)
+        try await verify(target)
+        // Before copying, because reading everything back from a slow drive takes long
+        let quality = try await compare(target, with: checksums, in: work)
+        if quality.isDifferent, fm.fileExists(atPath: output.path) { throw RemuxError("\(quality.text) The existing MP4 was not replaced.") }
+        let size = Self.size(target)
+        var checksum: Data?
+        if plan.writesLocally { checksum = try await copy(target, to: partial, step: "Copying to destination", withChecksum: checksCopy) }
+
+        if fm.fileExists(atPath: output.path) {
+            guard replaceExisting else { throw AlreadyConverted(file: output) }
+            _ = try fm.replaceItemAt(output, withItemAt: partial)
+        } else { try fm.moveItem(at: partial, to: output) }
+        guard let checksum, let size else {
+            return ConversionResult(file: output, quality: quality, original: removeOriginal(quality, output: output, size: size))
+        }
+        let removes = removesOriginal && settings.testSeconds == 0 && quality.isIdentical, stamp = removes ? CopyCheck.Stamp(info.url) : nil
+        return ConversionResult(
+            file: output, quality: quality,
+            original: stamp != nil ? .waitsForCheck : removesOriginal && settings.testSeconds == 0 ? .keptNotIdentical : .kept,
+            copyCheck: .init(file: output, size: size, checksum: checksum, original: stamp))
+    }
+
+    private func removeOriginal(_ quality: QualityCheck, output: URL, size: Int64?) -> Original {
+        // A test has only the first seconds
+        guard removesOriginal, settings.testSeconds == 0 else { return .kept }
+        guard quality.isIdentical else { return .keptNotIdentical }
+        // The last look at the MP4 under its final name
+        guard let size, size > 0, Self.size(output) == size else { return .notRemoved("The MP4 could not be found in its folder.") }
+        guard !Original.isSameFile(info.url, output) else { return .kept }
+        return Original.remove(info.url)
+    }
+
+    private static func size(_ file: URL) -> Int64? { (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int64 }
+
+    /// Files on a slow drive are copied to this Mac, those on a fast one stay where they are.
+    private func makePlan(_ work: URL) async throws -> Drive.Plan {
+        let isOriginalElsewhere = pretendedSpeed != nil || !Drive.areSame(info.url, work)
+        let isOutputElsewhere = pretendedSpeed != nil || !Drive.areSame(outputFolder, work)
+        let sameDrive = Drive.areSame(info.url, outputFolder)
+        // Reading subtitles needs the whole file, and converting reads it again
+        let readsTwice = !subtitlesToRead.isEmpty && settings.testSeconds == 0
+        var speed = pretendedSpeed
+        if speed == nil, isOriginalElsewhere, settings.testSeconds == 0, readsTwice || (isOutputElsewhere && sameDrive) {
+            report(.init(step: "Checking drive speed"))
+            speed = try await Drive.speed(of: info.url)
+        }
+        return Drive.plan(
+            original: isOriginalElsewhere, output: isOutputElsewhere, sameDrive: sameDrive, readsTwice: readsTwice, speed: speed,
+            size: Int64((try info.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0), free: Self.freeSpace(work).bytes)
+    }
+
+    /// Chosen tracks in the order of the MP4
+    static func audio(_ info: MediaInfo, _ settings: JobSettings) -> [AudioTrack] {
+        settings.audioTracks.compactMap { id in info.audio.first { $0.id == id } }
+    }
+
+    struct AudioInMP4 { let track: AudioTrack, isCopied: Bool, isMixedDown: Bool }
+    /// Every audio track of the MP4. The untouched TrueHD track is the last one, so that all players start with one they can play.
+    static func audioInMP4(_ info: MediaInfo, _ settings: JobSettings) -> [AudioInMP4] {
+        let chosen = audio(info, settings)
+        return chosen.map { .init(track: $0, isCopied: $0.isCopied(settings), isMixedDown: $0.isMixedDown(settings)) }
+            + (keepsTrueHD(info, settings) ? chosen.prefix(1).map { .init(track: $0, isCopied: true, isMixedDown: false) } : [])
+    }
+    static func keepsTrueHD(_ info: MediaInfo, _ settings: JobSettings) -> Bool { settings.keepsTrueHD && settings.audioFormat != .trueHD && audio(info, settings).first?.isTrueHD == true }
+
+    // MARK: ffmpeg arguments
+
+    static func arguments(info: MediaInfo, settings: JobSettings, subtitles: [(track: SubtitleTrack, file: URL)], output: URL) -> [String] {
+        var a = ["-hide_banner", "-loglevel", "error", "-i", info.url.path]
+        for s in subtitles { a += ["-f", "srt", "-i", s.file.path] }
+        if settings.testSeconds > 0 { a += ["-t", "\(settings.testSeconds)"] }
+        let audio = audioInMP4(info, settings)
+        a += ["-map", "0:v:0"] + audio.flatMap { ["-map", "0:a:\($0.track.id)"] }
+        for (n, s) in subtitles.enumerated() {
+            a += ["-map", "\(n + 1):s:0", "-metadata:s:s:\(n)", "language=\(s.track.language.isEmpty ? "und" : s.track.language)"]
+            a += ["-metadata:s:s:\(n)", "title=\(s.track.name)", "-metadata:s:s:\(n)", "handler_name=\(s.track.name)"]
+        }
+        if !subtitles.isEmpty { a += ["-c:s", "mov_text", "-time_base:s", "1:1000"] }  // the default unit overflows after 35 minutes without a subtitle
+        a += ["-c:v", "copy"]
+        if info.videoCodec == "hevc" { a += ["-tag:v", "hvc1"] }
+        if settings.keepsDolbyVision && info.canKeepDolbyVision { a += ["-bsf:v", "dovi_split=mode=bl_rpu", "-strict", "unofficial"] }
+        // ffmpeg calls TrueHD in MP4 experimental. This also allows Dolby Vision.
+        if audio.contains(where: { $0.isCopied && $0.track.isTrueHD }) { a += ["-strict", "experimental"] }
+        for (n, entry) in audio.enumerated() {
+            let track = entry.track, isCopied = entry.isCopied
+            if entry.isMixedDown { a += ["-filter:a:\(n)", "aformat=channel_layouts=5.1"] }
+            a += isCopied ? ["-c:a:\(n)", "copy"] : settings.audioFormat == .eac3 ? ["-c:a:\(n)", "eac3", "-b:a:\(n)", "768k"] : ["-c:a:\(n)", "alac"]
+            let name = isCopied ? track.copiedName : track.convertedName(settings.audioFormat)
+            a += ["-metadata:s:a:\(n)", "title=\(name)", "-metadata:s:a:\(n)", "handler_name=\(name)"]
+            // Otherwise the default of the original would count
+            if audio.count > 1 { a += ["-disposition:a:\(n)", n == 0 ? "default" : "0"] }
+        }
+        // With subtitles ffmpeg picks a time unit so fine that chapters after a few minutes overflow
+        a += ["-map_chapters", "0", "-movie_timescale", "48000", "-movflags", "+faststart", "-map_metadata:g", "-1"]
+        for tag in settings.tags + ["hd_video=\(info.resolutionFlag)"] { a += ["-metadata", tag] }
+        return a + ["-f", "mp4", "-y", output.path]
+    }
+
+    // MARK: Steps
+
+    private var wantedSubtitles: [SubtitleTrack] { info.subtitles.filter { settings.subtitles.contains($0.id) && $0.isConvertible } }
+    /// Checked subtitles are used as they are, only the others have to be read
+    private var subtitlesToRead: [SubtitleTrack] { wantedSubtitles.filter { checkedSubtitles[$0.id] == nil } }
+
+    private func exportSubtitles(of source: MediaInfo, to work: URL) async throws -> [(track: SubtitleTrack, file: URL)] {
+        // The first track is the one players prefer: signs for English audio, else full
+        let english = info.audio.first { $0.id == settings.audioTrack }?.isEnglish ?? false
+        let wanted = wantedSubtitles
+        let tracks = wanted.filter { $0.isSigns == english } + wanted.filter { $0.isSigns != english }
+        guard !tracks.isEmpty else { return [] }
+
+        for t in tracks {
+            guard let cues = checkedSubtitles[t.id] else { continue }
+            try SRT.write(cues, limit: Double(settings.testSeconds)).write(to: SubtitleReader.file(t, "srt", in: work), atomically: true, encoding: .utf8)
+        }
+        try await SubtitleReader.export(tracks.filter { checkedSubtitles[$0.id] == nil }, of: source, testSeconds: settings.testSeconds, to: work, store: nil, report: report)
+        // Tracks without any subtitle in the converted part are left out
+        return tracks.map { ($0, SubtitleReader.file($0, "srt", in: work)) }.filter {
+            ((try? fm.attributesOfItem(atPath: $0.1.path)[.size] as? Int) ?? 0) > 0
+        }
+    }
+
+    private func verify(_ file: URL) async throws {
+        report(.init(step: "Checking result", fraction: 1))
+        let result = try await MediaInfo.read(file)
+        if length > 0, abs(result.duration - length) > max(5, length * 0.01) {
+            throw RemuxError("The MP4 is \(formatDuration(result.duration)) long instead of \(formatDuration(length)). The source file may be damaged.")
+        }
+    }
+
+    private func compare(_ file: URL, with original: URL, in work: URL) async throws -> QualityCheck {
+        let result = work.appendingPathComponent("copy.txt")
+        // All stored sound counts. When it starts later than the picture, ffmpeg would leave out as much at the end.
+        try await FFmpeg.run(
+            ["-hide_banner", "-loglevel", "error", "-ignore_editlist", "1", "-i", file.path] + QualityCheck.arguments(
+                audio: Self.audioInMP4(info, settings).enumerated().map { .init(id: $0.offset, isMixedDown: false, isCopied: $0.element.isCopied) }, onlyPicture: keepsDolbyVision, output: result.path),
+            step: "Comparing with the original", length: length, frames: length * info.frameRate, report: report)
+        return QualityCheck(original: try QualityCheck.read(original), copy: try QualityCheck.read(result), info: info, settings: settings)
+    }
+
+    /// Returns the SHA-256 checksum of what was read, if wanted
+    @discardableResult private func copy(_ source: URL, to target: URL, step: String, withChecksum: Bool = false) async throws -> Data? {
+        let start = Date()
+        let copying = Task.detached { [report] () throws -> Data? in
+            guard FileManager.default.createFile(atPath: target.path, contents: nil) else {
+                throw RemuxError("Cannot write to \(target.deletingLastPathComponent().path)")
+            }
+            let input = try FileHandle(forReadingFrom: source), output = try FileHandle(forWritingTo: target)
+            defer { try? input.close(); try? output.close() }
+            let total = Double(try input.seekToEnd())
+            try input.seek(toOffset: 0)
+            var done = 0.0, shown = Date.distantPast
+            let hash = Hash(), hashing = DispatchGroup()
+            while try autoreleasepool(invoking: {
+                guard let data = try input.read(upToCount: 8 << 20), !data.isEmpty else { return false }
+                // While writing, so it takes no extra time
+                if withChecksum { DispatchQueue.global(qos: .userInitiated).async(group: hashing) { hash.sha256.update(data: data) } }
+                defer { hashing.wait() }
+                try output.write(contentsOf: data)
+                done += Double(data.count)
+                return true
+            }) {
+                try Task.checkCancellation()
+                if Date().timeIntervalSince(shown) > 0.25 {
+                    shown = Date()
+                    let rate = done / 1e6 / max(0.001, shown.timeIntervalSince(start))
+                    report(.timed(step, String(format: "%.2f of %.2f GB · %.0f MB/s", done / 1e9, total / 1e9, rate), done / max(1, total), since: start))
+                }
+            }
+            try output.synchronize()
+            try output.close()
+            // Asks the drive, so a copy that was cut off is noticed
+            let size = try FileManager.default.attributesOfItem(atPath: target.path)[.size] as? Int64
+            guard done == total, size == Int64(total) else { throw RemuxError("The copy is incomplete.") }
+            guard try Drive.looksSame(source, target) else { throw RemuxError("The copy differs from the file it was made from. Check the drive and the network.") }
+            return withChecksum ? Data(hash.sha256.finalize()) : nil
+        }
+        return try await withTaskCancellationHandler { try await copying.value } onCancel: { copying.cancel() }
+    }
+
+    /// Only used by one thread at a time
+    private final class Hash: @unchecked Sendable { var sha256 = SHA256() }
+
+    private static func freeSpace(_ folder: URL) -> (bytes: Int64, volume: String) {
+        let v = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey, .volumeNameKey])
+        return (max(v?.volumeAvailableCapacityForImportantUsage ?? 0, Int64(v?.volumeAvailableCapacity ?? 0)), v?.volumeName ?? folder.path)
+    }
+
+    private func checkSpace(_ folder: URL) throws {
+        guard settings.testSeconds == 0 else { return }
+        let needed = Int64((try info.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        let (free, volume) = Self.freeSpace(folder)
+        if free > 0 && free < needed {
+            let f = ByteCountFormatter()
+            throw RemuxError("Not enough space on \(volume): \(f.string(fromByteCount: needed)) needed, \(f.string(fromByteCount: free)) free.")
+        }
+    }
+}

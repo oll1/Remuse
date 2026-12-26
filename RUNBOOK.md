@@ -1,0 +1,224 @@
+# Runbook
+
+How to run, check and repair Remuse, and why it works the way it does. Features and options are in the [README](README.md).
+
+## What goes where
+
+| Source | What to do |
+|---|---|
+| Series (mostly 5.1) | Convert to MP4 with ALAC audio |
+| Movies with 7.1 Atmos | Keep the MKV, or turn on "Also keep the original Atmos track". Without it, converting loses the Atmos data and mixes 7.1 down to 5.1 |
+
+## Rip a disc
+
+1. Quit MakeMKV if it is open. Open Remuse, switch to the disc view (the disc icon at the top, or ⌘2) and insert the disc. Reading takes about half a minute.
+2. Check the type and choose the series or movie with the magnifying glass. The name on the disc is often not unique.
+3. For series, check the season and the first episode. The next disc of the same series continues with the next episode, but the season has to be set when it changes.
+4. Check the titles. Episodes, or the longest title for a movie, are already on. They are in the order of the disc's playlists, not in MakeMKV's, which is often backwards. Of several copies, the one with the most languages is on. The disc doesn't say which episode is which, so the app compares the lengths with TMDB. If other numbers fit clearly better, it suggests them; press **Use** to take them over.
+5. Choose the folder and whether to convert. Series and movies remember this separately: series are converted, movies stay MKV.
+6. Press Rip. Finished episodes are converted while the next one is ripped.
+
+- A rip contains the best English audio track. Turn on other languages under Audio, such as "Also rip German", to add their best track. They then also end up in the MP4, and the choice is kept for the next discs. Commentary in another format and the simple versions of a lossless track are left out. Without English audio, the choice made in MakeMKV's settings applies.
+- Video and subtitles are chosen as set in MakeMKV.
+- Titles under 2 minutes are not shown. Only one drive is used at a time.
+- MKVs are never overwritten, and only deleted after converting if that is turned on in the settings. A Blu-ray episode takes about 13 GB, plus the MP4.
+
+## Convert a series
+
+1. If the files are on a network drive, connect it in Finder first.
+2. Open `App/build/Remuse.app` and drop in the files or the season folder.
+3. Set up the first episode. Names like `Show (2015) - S01E02 - Episode Title.mkv` fill in the fields. For raw MakeMKV files, use "Continue Series" to number the episodes below.
+4. Check the audio track, the subtitles and the output folder. For a second language, turn on "Also include" for its track; "Use for All Files" chooses the same languages in the rest of the queue. "Save in the same folder as the original" and "Sort into series and season folders" apply to all files.
+5. New series or unusual disc: turn on "Only convert the first 60 seconds (test)" and play the result on the device you watch on.
+6. Press Start.
+7. Look for "Video and audio are bit-identical to the original". The check doesn't cover subtitles, so play a few places with subtitles on before deleting any MKV.
+
+**Remove originals automatically:** turn on "Remove the original after converting" in the settings. It is off by default and also applies to ripped MKVs that are converted. An original is only removed when video and audio are bit-identical and the MP4 is in its folder, so not after a test, with "Keep Dolby Vision", or after a 7.1 mixdown or E-AC-3 without the original track. It goes to the Trash, which has to be emptied to free the space. Most network drives have no Trash, so there it is deleted at once and can't be restored. Other audio and subtitle tracks are lost with it.
+
+**Check copies completely:** turn on "Check all of each copy on other drives" in the settings. It is off by default. When all files are converted, Remuse reads each MP4 back from the NAS or USB disk and compares all of it. At 110 MB/s, that takes about 1.5 minutes for 10 GB, so it suits a long queue overnight. Stop pauses it and Start continues it. Checks that are still waiting are dropped when you quit or clear the queue. With "Remove the original after converting", the original is only removed after this check.
+
+**Disk space:** the output folder needs about the size of the source file. For files on a slow drive (NAS, USB hard disk), the Mac needs up to twice that size plus 5 GB free, because the original and the MP4 are kept there while converting. With less space, the app works directly on the other drive, which is slower.
+
+## Update existing MP4s
+
+Adds missing details and repairs two faults of MP4s made before December 25, 2026: the ALAC track is still called "DTS-HD MA 5.1", and with subtitles, the chapters are missing or at the wrong time.
+
+1. Drop the MP4s into the app, or a whole series or library folder. Subfolders are included. MKVs in the folder are added too, to be converted. If their MP4 already exists, they show "Already converted" and are left out, unless "Replace existing files" is on.
+2. "Only update this file" is on for MP4s. "Changes" lists what will be done. Files that are complete show "Nothing to update" and are left alone.
+3. To correct a detail, edit it in its field. Emptying a field removes it from the file.
+4. Press Start. This changes the files directly. Try one file and play it before updating a whole library.
+
+- Existing details are kept unless you edit them. One exception: if only the year in the file name differs, the file name wins. Missing ones come from TMDB.
+- Movies without a year are not looked up, because a private video could have the same name. They still get a title and type, so don't drop folders with private videos.
+- Chapters are restored from the second chapter list in the MP4, so the MKV isn't needed.
+- Subtitles that come far too early after a gap of more than 35 minutes can't be repaired this way: convert the MKV again.
+- Every update of details or chapters adds a new index to the file, about 1 MB for an episode and 5 MB for a long 4K movie.
+
+## Update or rebuild the app
+
+Quit the app and let running conversions finish first; the build replaces the app.
+
+```sh
+git pull
+(cd App && swift run CoreCheck)   # must end with "All checks passed"
+./App/build.sh
+open App/build/Remuse.app
+```
+
+After a change, commit and push to `main`.
+
+**Version.** Each build is numbered year.month.commit, for example 2026.12.54f89d4. It is shown under Remuse > About Remuse. A "+" at the end means that the build contains changes that are not committed, so commit before building the version you want to use.
+
+**Signed app for all Macs.** On the Mac with the Developer ID certificate, `build.sh` signs the app and builds it for Apple silicon and Intel. It needs the profile as `~/Apple-Dev/Remuse*.provisionprofile`, or set `REMUSE_PROFILE`. Install that app on the other Macs instead of building there: an app built without the certificate can't read the shared TMDB key. Certificate, private key and profile don't belong in the repository.
+
+**Installer for the other Macs.** `./App/make-installer.sh` builds the app and puts it into `App/build/Remuse.dmg`. Open it on the other Mac, drag Remuse to Applications, and install ffmpeg there with `brew install ffmpeg`. Apple has to check the disk image, otherwise macOS blocks it. That needs a login, saved once with `xcrun notarytool store-credentials remuse --team-id <team ID>` and an app-specific password from account.apple.com. For an update, quit Remuse and replace the app in the same way.
+
+**New versions.** Remuse asks GitHub for the latest release when it starts, and once a day while it stays open. A notice at the bottom of the window links to the download page. The settings show the result and can turn this off.
+
+**Releases.** `make-installer.sh` also uploads the installer to the [releases on GitHub](https://github.com/oll1/Remuse/releases). All changes must be committed and pushed first, otherwise it only builds the disk image and says why it wasn't published. It needs the GitHub command line tool, logged in with `gh auth login`. `build.sh` alone publishes nothing.
+
+## Set up on a new Mac
+
+1. Install the [requirements](README.md#requirements).
+2. Clone the repository and build the app as above, or install the signed app from the [latest release](https://github.com/oll1/Remuse/releases/latest).
+3. Set the output folder again. With the signed app and iCloud Keychain, the TMDB key is already there; otherwise enter it again.
+
+## Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| Video doesn't play, only sound | Run `ffprobe -v error -select_streams v -show_entries stream=codec_name,codec_tag_string file.mp4`. HEVC must show `hvc1`. If it shows `hev1`, the file was made by another program or an old version: convert it again |
+| "Apple devices can't play VC-1 video, so this file is not converted" | Keep the MKV and play it with VLC, for example. MP4s made from such files before December 26, 2026 only play sound on Apple devices |
+| "This Dolby Vision profile 5 video has no normal HDR picture" | Keep the original. Without the Dolby data, its colors turn green and purple. Blu-rays use profile 7 and are not affected |
+| The build says that the plugin `SwiftUIMacros` was not found | Build with `App/build.sh`, not `swift build`. The command line tools 27.2 lack this plugin, so `build.sh` uses an older SDK if one is installed. Otherwise update the tools or install Xcode |
+| The window looks old, with square corners and a gray sidebar | macOS chooses the design by the SDK noted in the app. Run `vtool -show-build Remuse.app/Contents/MacOS/RemuxApp`: `sdk` must be 26 or newer. `build.sh` corrects a wrong entry and warns if only an older SDK is installed |
+| "Text recognition failed" with `nilError`, `unknownError` or `e5rtError` | Fixed on December 25, 2026: update the app and try again. macOS 27.3 broke its own cache when several workers used the text recognition for the first time at once. A single one now prepares it, which also repairs a broken cache. The first file can take up to half a minute longer |
+| "The folder … does not exist" | The network drive isn't connected |
+| "Not enough space on …" | Free up space on the drive named in the message |
+| "Already converted" | An MP4 with this name is already in the output folder, so the file is left out. Its content is not checked. To convert it again, turn on "Replace existing files" in the app's settings. The Rip view says "… already exists" |
+| "The copy is damaged" | The MP4 on the other drive is not the one that was written: it is damaged or was changed since. The original is kept. Delete the MP4, convert again, and check the drive and the network if it happens again |
+| "The copy could not be checked" | The drive was probably disconnected. The original is kept, and the MP4 may still be fine: play it, or delete it and convert again |
+| "The MP4 is … long instead of …" | The source is probably damaged. Create the MKV again |
+| Wrong language | Choose the audio track by hand. The disc may label it wrongly |
+| "… differs from the original. Keep the original file." | Convert the file again. Versions before December 26, 2026, 14:00 also said this about the audio when the sound starts slightly later than the picture, although nothing was missing. If it happens again, keep the MKV and don't use the MP4 |
+| Typos in the subtitles | Use "Check Subtitles", correct the marked lines and convert again |
+| A wrong correction keeps being suggested | In the subtitle editor, open "Remembered" and click the word to forget it |
+| No description | It is only filled in when the title and year clearly match on TMDB. Choose a suggestion from the search next to the title, or type the description |
+| Chapters are missing or all at the same time | The MP4 was made with subtitles before December 25, 2026. See [Update existing MP4s](#update-existing-mp4s) |
+| MediaInfo doesn't show the HD/4K flag | It only shows `HDVideo` for the value 1 (720p) and hides 2 (1080p) and 3 (4K). Check with `ffprobe -v error -show_entries format_tags=hd_video file.mp4` |
+| TMDB doesn't find a series | Search and choose it for one episode. All other episodes of that series in the queue use it too, except those with a name typed by hand |
+| No title suggestions | Check the TMDB key in the settings. They show whether no key is saved on this Mac or macOS denied access to it, which can happen after a rebuild: press Try Again and choose Always Allow. Conversion works without a key |
+| Mac's disk is full after a crash | See below |
+
+**Where the app keeps its data** (`~/Library/Application Support/Remuse/`)
+
+- `Subtitles/`: checked subtitles of each file. Deleted when they haven't changed for 90 days. After the text recognition was improved, readings without corrections are no longer used. Readings with corrections are kept; use More > Read Again to get the better text, which removes the corrections.
+- `corrections.json`: remembered corrections of each series. Kept until you forget them.
+
+The TMDB key is in iCloud Keychain under `Remuse` and shared between your Macs. In an app that is only signed for one Mac, it is in the login keychain there.
+
+**Leftovers after a crash or power cut.** Normally temporary files are removed automatically. If not, quit the app and list them:
+
+```sh
+find "$TMPDIR" -maxdepth 1 -name "Remuse-*" -exec du -sh {} +
+find /path/to/output -maxdepth 1 -name ".*.partial" -exec du -sh {} +                       # unfinished MP4s from the app
+```
+
+Check what is listed before deleting it.
+
+**Programs**
+
+- The settings show the version and location of ffmpeg and MakeMKV. They are checked at the start and whenever the app comes to the front.
+- *"ffmpeg does not start":* usually after a Homebrew update. Run `brew reinstall ffmpeg`.
+
+**Discs**
+
+- *"MakeMKV could not read the disc":* the text below comes from MakeMKV. If it mentions the key or an old version, open MakeMKV and enter the current key or update it.
+- *The disc isn't noticed:* check whether it appears in Finder, and whether "Read discs automatically in the Rip view" is on in the settings.
+- *An "(unfinished rip)" folder is left:* the Mac was switched off during a rip. Ripping the same title again removes it, or delete it.
+- *Two English tracks in a rip:* they have the same format and number of channels, so MakeMKV can't separate them. The converter picks the one that isn't marked as commentary.
+
+## Decisions
+
+### Audio
+
+| Decision | Why |
+|---|---|
+| Lossless comes first, so ALAC is the default | It is bit-exact for sources up to 5.1 and plays on Apple devices |
+| E-AC-3 at 768 kbit/s stays as the smaller option | For when size matters more. It is lossy |
+| The best English track, otherwise the default track | Lossless first, then more channels, then Atmos. Commentary is avoided. Japanese is only used when there is no English track |
+| Rips contain the best English track, other languages only if chosen | Saves space |
+| 7.1 is mixed down to 5.1 | ffmpeg's ALAC can't store standard 7.1. It silently turned it into 6.1 with an empty back channel |
+| No FLAC for now (December 2026) | It would only help with 7.1. The series are mostly 5.1, and the 7.1 movies stay in MKV |
+| No AAC or Opus | Both are lossy |
+| More audio tracks are optional, and English stays the default | Players show a language menu. Extra tracks in AC-3 or E-AC-3 are copied: in a test, ALAC made AC-3 more than 7 times bigger without being better. All tracks are part of the bit comparison |
+| The audio track is named after the new format, such as "ALAC 5.1" | The old name ("DTS-HD MA 5.1") is wrong after converting |
+| Atmos is only kept as the untouched TrueHD track: after the converted one, or instead of it (Format). ALAC stays the default | ffmpeg can't create Atmos, and Apple's players can't play TrueHD. The converted track stays the first one. Tested on the Mac: Apple's player uses it and skips the TrueHD track. With only the TrueHD track, there is no sound on Apple devices. Which TVs and players accept TrueHD in an MP4 has to be tried out. Only for the main track |
+
+**When to look at audio again**
+
+- *7.1 series or movies should become MP4:* add FLAC. A 5-second 24-bit 7.1 test was bit-identical, and macOS decoded all 8 channels in the right order. Still to test: the QuickTime app, iPhone and Apple TV.
+- *Sources with AC-3, E-AC-3 or AAC audio:* not needed for now (December 2026). Otherwise add "Keep original", which copies the track. ALAC only makes these files bigger. Copying should also keep E-AC-3 Atmos, but that is untested.
+
+### Video, subtitles and files
+
+| Decision | Why |
+|---|---|
+| Video is always copied | No quality loss, and HDR10 is kept |
+| HEVC is tagged `hvc1` | Apple's player doesn't play `hev1`. H.264 is not affected |
+| Files with VC-1 are skipped, not compressed again | macOS, iPhone and Apple TV have no VC-1 decoder, so a copy can't play. Converting to H.264 worked in a test, but took about 3 hours for a 2-hour film on the Intel MacBook (estimated from 17 frames per second) and isn't lossless |
+| Dolby Vision is recognized and saved as its normal picture, usually HDR10. Profile 5 is skipped | On a disc (profile 7), Dolby Vision lies on top of a full HDR10 picture. Apple devices don't support profile 7. ffmpeg writes no Dolby Vision mark into the MP4, so players use the HDR10 picture. Profile 5 has no such picture |
+| "Keep Dolby Vision" turns profile 7 into 8.1, on by default | Uses the bundled `dovi_tool` (MIT license, about 6 MB). ffmpeg writes the MP4 without the second picture layer, then the Dolby data of each frame is replaced in place. Converting the raw video as a whole lost the frame order and the Dolby Vision mark. The HDR10 picture stays bit-identical. The second layer is lost, so the original is never removed automatically |
+| Files with frames that lack Dolby data are refused | Apple's decoder stops there. Happens in cut videos, not on complete discs |
+| Image subtitles become text | MP4 can't store Blu-ray image subtitles (PGS). macOS does the recognition on the Mac |
+| All English subtitles are included | With English audio, the signs track comes first |
+| Files on another drive are worked on locally when it is slower than 500 MB/s | The app reads up to 150 MB from three places of the original, which takes about 1 to 2 seconds. Measured on the Intel MacBook with a 5 GB file: reading subtitles 1,600 MB/s, converting 170 MB/s, comparing 560 MB/s. Slow drives hold these steps up; around 500 MB/s, working locally or in place takes about the same time. If the MP4 goes to another drive than the original, its speed is not known and the MP4 is created locally first |
+| An original on a slow drive is only copied to the Mac when its subtitles have to be read | Reading subtitles needs the whole file, and converting reads it again, so one copy saves a second read. Without subtitles, or with subtitles already checked in the editor, it is read only once anyway. The copy is deleted after converting |
+| Every MP4 is compared with the original | Checksums of the video data and the decoded audio. The original is hashed while converting, so it is only read once. For a slow drive, the MP4 is compared on the Mac before it is copied, because reading it back takes long. After copying, the size and 16 parts of 8 MB are checked, for originals copied to the Mac too. Damage between these parts is only noticed with the full check |
+| The full check of copies is optional and runs after the queue | It reads everything again over the network. The checksum (SHA-256) is made while copying, which takes no extra time. The Mac's memory is emptied of the file first, otherwise macOS would compare its own memory instead of the drive. A NAS may still answer from its own memory |
+| Files whose MP4 exists are left out, not reported as errors | Whole folders can be added again to convert only what is new. Their originals are never removed, because the MP4 was not compared |
+| A differing MP4 never replaces an existing one | The old file may be the good one |
+| Episodes go into `Show (2015)/Season 01/` | Existing folders such as `Season 1` are used, and nothing is nested twice |
+| Remembered corrections are suggestions, per series | Words in the dictionary are not remembered, because such a correction only fits in one place |
+| Time units are set by hand (`-movie_timescale`, `-time_base:s`) | With subtitles, ffmpeg's own choice is so fine that chapters after about 6 minutes and subtitles after a 35-minute gap got wrong times |
+| The final file name only appears once the file is complete | A cancelled run leaves no broken MP4 and doesn't damage an existing one |
+
+### Project
+
+| Decision | Why |
+|---|---|
+| HD/4K flag. Date, genre and network from TMDB | Useful for sorting and browsing. Only the first genre is used, so files are grouped cleanly |
+| Audio names in existing MP4s are changed in place | Rewriting a 5 GB file on a network drive for one name is slow and riskier. If the new name doesn't fit, the wrong one is removed |
+| Details and chapters of finished MP4s are changed by adding a new index at the end | Nothing has to be rewritten, and the file works at any moment. The index is then no longer at the start, which only matters for simple web streaming |
+| Descriptions from TMDB, but no posters | Posters were tried and not wanted |
+| ffmpeg and MakeMKV are not included in the app | MakeMKV is proprietary and needs its own updates and key. ffmpeg stays current with Homebrew. Including ffmpeg only makes sense if others should use the app without Homebrew |
+| MakeMKV gets its own profile for every rip | It can't be told a track number, so the app leaves out the other formats. MakeMKV's own settings are not changed |
+| MakeMKV reads the title list with a buffer of 128 MB | Measured with a 4K disc: 149 to 239 seconds with 1 MB, 63 with 128 MB, 62 with 1024 MB. For ripping, MakeMKV chooses the buffer itself: 1024 MB was not faster, because the drive is the limit (17.5 MB/s) |
+| Titles are sorted by playlist number, or by the number of the video file when there are episodes without a playlist | MakeMKV listed the episodes of some series backwards, so they got the wrong numbers. DVDs have no such numbers and keep MakeMKV's order |
+| Of copies with the same video, the one with the best English sound, then the most languages and subtitles, is preselected | Some discs have every episode twice as a playlist, once with English sound only |
+| MakeMKV is stopped after 3 minutes without a sign of life | It once hung for an hour while listing the drives |
+| Convert and Rip are separate views, Convert comes first | The disc is only read when the Rip view is open. A read or rip that was started goes on when you switch back |
+| Nothing is ripped without pressing Rip | Opening the Rip view only reads the titles |
+| No cast, director or age rating | Apple stores them in a special format that needs an extra tool |
+| Touch Bar only while the app is in front | macOS has no official way to show it over other apps |
+| The queue is not kept after quitting | Not needed |
+| One or two episodes of a season are looked up one by one, from three on the whole season in one request | Fewer requests. The answer is kept until the queue is cleared or the app quits, not on disk, because titles and descriptions are often added later |
+| Episode numbers from the lengths are only suggested | TMDB has whole minutes entered by volunteers, and a wrong number would end up in the file name. Titles that all fit to the minute decide. Otherwise the app compares the differences between episodes, so entries that are all off by the same amount still work. It says so when episodes are too similar |
+| Title suggestions from TMDB, not IMDb | TMDB offers a free API key |
+| `CoreCheck` instead of XCTest | XCTest needs the full Xcode |
+| Releases are compared by the date of their commit | Versions contain a commit and can't be sorted. `build.sh` writes the date into the app |
+| The app only tells about new versions and doesn't install them | Replacing itself would need more code or an extra framework |
+| The window has no title | Like most Mac apps. The name is still in the menu bar and the Window menu |
+| The old name RemuxToMp4 is only left in `OldName.swift` and `build.sh` | The app moves its data folder and TMDB key to the new name and copies the settings when it is first opened. `build.sh` removes the old app. |
+| The app is signed with Developer ID when `build.sh` finds the profile and certificate, otherwise for this Mac only | iCloud Keychain needs the profile. Without a developer account the app still works, but each Mac has its own TMDB key |
+
+## Open points
+
+- **Not tested yet:** saving to a real NAS and checking copies on it, DVDs, discs with several English formats, Dolby Vision on a TV, and TrueHD from an MP4 on a receiver. A complete 4K episode with Dolby Vision (64 minutes) was ripped and converted without problems.
+
+## Ideas for later
+
+- **German subtitles:** the text recognition is set to English (`recognitionLanguages` in `PgsToSrt`), so German picture subtitles can't be chosen, even when German audio is included. macOS also supports German (`de-DE`), so no extra software is needed. To do: pass the language of the track, allow German tracks in `isConvertible`, and check the corrections in `clean()`, which are made for English (such as "l" to "I"). Not tested yet how well it reads them.
+- **Keep the original when subtitles are doubtful:** "Remove the original after converting" only looks at video and audio. When the text recognition marks many uncertain lines, the MKV should be kept, because it is the only source for reading them again.
+- **Eject the disc after ripping:** an optional switch.
+- **Check a library:** choose a folder and get a list of problems, such as MP4s with VC-1, missing descriptions, broken chapters and missing episodes in a season.

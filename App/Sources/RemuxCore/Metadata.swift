@@ -1,0 +1,183 @@
+import Foundation
+
+/// Tags of finished MP4s, changed without rewriting the file
+public enum Metadata {
+    /// An empty value removes the tag
+    public struct Change: Sendable, Equatable, Identifiable {
+        public let key: String, value: String
+        public var id: String { key }
+        public var label: String {
+            [
+                "title": "Title", "media_type": "Type", "show": "Series", "season_number": "Season", "episode_sort": "Episode",
+                "episode_id": "Episode number", "description": "Description", "synopsis": "Long description", "date": "Date", "genre": "Genre",
+                "network": "Network", "hd_video": "HD/4K flag",
+            ][key] ?? key
+        }
+        public var text: String {
+            switch (key, value) {
+            case (_, ""): "removed"
+            case ("media_type", _): value == "10" ? "TV Show" : "Movie"
+            case ("hd_video", _): ["SD", "720p", "1080p", "4K"][min(3, Int(value) ?? 0)]
+            default: value
+            }
+        }
+    }
+
+    public static func isSupported(_ url: URL) -> Bool { ["mp4", "m4v"].contains(url.pathExtension.lowercased()) }
+
+    /// What the file already says, completed from its name
+    public static func settings(of info: MediaInfo) -> JobSettings {
+        var s = JobSettings.suggested(for: info)
+        func tag(_ key: String) -> String { info.tags[key]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+        let title = tag("title")
+        if tag("media_type") == "10" || !tag("show").isEmpty {
+            if s.kind == .movie { s.kind = .tvShow; s.series = "" }
+        } else if tag("media_type") == "9", s.kind == .tvShow { s.kind = .movie; s.title = "" }
+
+        if s.kind == .tvShow {
+            if !tag("show").isEmpty { s.series = tag("show") }
+            s.season = Int(tag("season_number")) ?? s.season
+            s.episode = Int(tag("episode_sort")) ?? s.episode
+            // "Show - S01E02 - Episode Title", or only the title of the episode
+            let start = "\(s.series) - \(s.episodeID)"
+            if title.hasPrefix(start + " - ") { s.episodeTitle = String(title.dropFirst(start.count + 3)) }
+            else if !title.isEmpty, title != start { s.episodeTitle = title }
+        } else if !title.isEmpty {
+            if let m = title.wholeMatch(of: #/(.+?) *\(((?:19|20)\d{2})\)/#) { (s.title, s.year) = (String(m.1), String(m.2)) }
+            else { s.title = title }
+        }
+        s.description = tag("synopsis").isEmpty ? tag("description") : tag("synopsis")
+        s.date = tag("date"); s.genre = tag("genre"); s.network = tag("network")
+        return s
+    }
+
+    /// The stored settings, but with the year from the file name when only the year differs.
+    /// A wrong year is easily corrected by renaming a file, while the tag inside stays wrong.
+    public static func corrected(_ stored: JobSettings, by info: MediaInfo) -> JobSettings {
+        let named = JobSettings.suggested(for: info)
+        var s = stored
+        guard named.kind == s.kind else { return s }
+        func isSame(_ a: some StringProtocol, _ b: some StringProtocol) -> Bool {
+            func plain(_ t: some StringProtocol) -> String { t.lowercased().filter { $0.isLetter || $0.isNumber } }
+            return plain(a) == plain(b)
+        }
+        if s.kind == .movie {
+            if !named.year.isEmpty, !s.year.isEmpty, named.year != s.year, isSame(named.title, s.title) { s.year = named.year }
+        } else if let a = named.series.wholeMatch(of: #/(.+?) *\(((?:19|20)\d{2})\)/#), let b = s.series.wholeMatch(of: #/(.+?) *\(((?:19|20)\d{2})\)/#),
+            a.2 != b.2, isSame(a.1, b.1) { s.series = "\(b.1) (\(a.2))" }
+        return s
+    }
+
+    /// Tags that are missing, and tags that differ because the settings were changed since reading the file (`base`)
+    public static func changes(for info: MediaInfo, settings: JobSettings, base: JobSettings) -> [Change] {
+        guard isSupported(info.url), settings.problem == nil else { return [] }
+        func values(_ s: JobSettings) -> [(key: String, value: String)] {
+            (s.tags + ["hd_video=\(info.resolutionFlag)"]).map { t in
+                let i = t.firstIndex(of: "=")!
+                return (String(t[..<i]), String(t[t.index(after: i)...]))
+            }
+        }
+        let new = values(settings), old = Dictionary(uniqueKeysWithValues: values(base).map { ($0.key, $0.value) })
+        func has(_ key: String) -> Bool { !(info.tags[key] ?? "").isEmpty }
+        var changes = new.filter { key, value in
+            // One of the two descriptions is enough
+            if ["description", "synopsis"].contains(key), has("description") || has("synopsis") { return settings.description != base.description }
+            return has(key) ? value != old[key] : true
+        }.map { Change(key: $0.key, value: $0.value) }
+        for key in old.keys.sorted() where has(key) && !new.contains(where: { $0.key == key }) { changes.append(Change(key: key, value: "")) }
+        return changes.filter { $0.value != info.tags[$0.key] ?? "" }
+    }
+
+    /// Corrects names, chapters and tags. Video, audio and subtitles are neither moved nor changed.
+    /// Returns the file as it is now.
+    public static func update(_ url: URL, _ changes: [Change]) async throws -> MediaInfo {
+        _ = try await AudioNames.fix(MediaInfo.read(url))
+        let before = try await MediaInfo.read(url), chapters = await ChapterRepair.needed(for: url) != nil
+        guard chapters || !changes.isEmpty else { return before }
+        let undo = try await Task.detached {
+            try MP4Index.replace(in: url) { index, end in
+                let fixed = try chapters ? ChapterRepair.corrected(index, at: end) : (Data(), index)
+                return (fixed.0, try apply(changes, to: fixed.1))
+            }
+        }.value
+        do {
+            let after = try await MediaInfo.read(url)
+            func plain(_ s: String?) -> String { (s ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+            guard await ChapterRepair.needed(for: url) == nil, abs(after.duration - before.duration) < 0.1, after.videoCodec == before.videoCodec,
+                after.audio == before.audio, after.subtitles == before.subtitles,
+                changes.allSatisfy({ plain(after.tags[$0.key]) == plain($0.value) }),
+                before.tags.allSatisfy({ tag in changes.contains { $0.key == tag.key } || after.tags[tag.key] == tag.value })
+            else { throw RemuxError("The new index could not be read back.") }
+            return after
+        } catch {
+            try undo.run(url)
+            throw RemuxError("The file was not changed: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: Apple's tags
+
+    private enum Kind { case text, byte, number }
+    private static let boxes: [String: (type: [UInt8], kind: Kind)] = [
+        "title": ([0xA9] + "nam".utf8, .text), "date": ([0xA9] + "day".utf8, .text), "genre": ([0xA9] + "gen".utf8, .text),
+        "description": (Array("desc".utf8), .text), "synopsis": (Array("ldes".utf8), .text), "network": (Array("tvnn".utf8), .text),
+        "show": (Array("tvsh".utf8), .text), "episode_id": (Array("tven".utf8), .text), "season_number": (Array("tvsn".utf8), .number),
+        "episode_sort": (Array("tves".utf8), .number), "media_type": (Array("stik".utf8), .byte), "hd_video": (Array("hdvd".utf8), .byte),
+    ]
+
+    private static func box(_ type: [UInt8], _ content: Data) -> Data { MP4Index.bytes(UInt32(content.count + 8)) + Data(type) + content }
+
+    static func apply(_ changes: [Change], to index: Data) throws -> Data {
+        guard !changes.isEmpty else { return index }
+        let unsupported = RemuxError("The structure of this MP4 is not supported.")
+        var drop: [[UInt8]] = [], added = Data()
+        for c in changes {
+            guard let (type, kind) = boxes[c.key] else { throw RemuxError("Unknown tag \(c.key)") }
+            drop.append(type)
+            if c.key == "genre" { drop.append(Array("gnre".utf8)) }  // older form with a number
+            if c.value.isEmpty { continue }
+            let value: Data
+            switch kind {
+            case .text: value = Data(c.value.utf8)
+            case .byte: value = MP4Index.bytes(UInt8(c.value) ?? 0)
+            case .number: value = MP4Index.bytes(UInt32(c.value) ?? 0)
+            }
+            added += box(type, box(Array("data".utf8), MP4Index.bytes(UInt32(kind == .text ? 1 : 21)) + Data(count: 4) + value))
+        }
+        /// Copies the content of a box. `edit` returns the replacement for a box, or nil to keep it.
+        func rebuild(_ range: Range<Int>, _ edit: (MP4Index.Box) throws -> Data?) throws -> Data {
+            let parts = MP4Index.boxes(index, range)
+            // Up to 8 bytes may be left over as an end mark. Anything else would get lost.
+            guard range.upperBound - (parts.last?.end ?? range.lowerBound) < 8 else { throw unsupported }
+            return try parts.reduce(Data()) { try $0 + (edit($1) ?? index[$1.start..<$1.end]) }
+        }
+        func type(_ b: MP4Index.Box) -> [UInt8] { Array(index[b.start + 4..<b.start + 8]) }
+
+        let newList = MP4Index.box("ilst", added)
+        let newMeta = MP4Index.box("meta", Data(count: 4) + MP4Index.box("hdlr", Data(count: 8) + Data("mdirappl".utf8) + Data(count: 9)) + newList)
+        guard let moov = MP4Index.boxes(index, 0..<index.count).first, moov.type == "moov" else { throw unsupported }
+        var hasUserData = false
+        var content = try rebuild(moov.body..<moov.end) { user in
+            guard user.type == "udta", !hasUserData else { return nil }
+            hasUserData = true
+            var hasMeta = false
+            var parts = try rebuild(user.body..<user.end) { meta in
+                guard meta.type == "meta", !hasMeta, meta.end - meta.body >= 4 else { return nil }
+                hasMeta = true
+                let head = meta.end - meta.body >= 8 && index[meta.body + 4..<meta.body + 8].elementsEqual("hdlr".utf8) ? 0 : 4
+                var hasList = false
+                var parts = try rebuild(meta.body + head..<meta.end) { list in
+                    guard list.type == "ilst", !hasList else { return nil }
+                    hasList = true
+                    return MP4Index.box("ilst", try rebuild(list.body..<list.end) { drop.contains(type($0)) ? Data() : nil } + added)
+                }
+                if !hasList { parts += newList }
+                return MP4Index.box("meta", index[meta.body..<meta.body + head] + parts)
+            }
+            if !hasMeta { parts += newMeta }
+            return MP4Index.box("udta", parts)
+        }
+        if !hasUserData { content += MP4Index.box("udta", newMeta) }
+        return MP4Index.box("moov", content)
+    }
+}

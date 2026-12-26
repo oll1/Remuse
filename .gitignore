@@ -1,0 +1,23 @@
+# Media and subtitle files
+*.mkv
+*.mp4
+*.m4v
+*.sup
+*.srt
+
+# macOS / Xcode
+.DS_Store
+.build/
+DerivedData/
+xcuserdata/
+
+# Signing files, which must never be committed
+*.provisionprofile
+*.p12
+*.cer
+*.certSigningRequest
+*.p8
+.env
+
+# App build output
+/App/build/
