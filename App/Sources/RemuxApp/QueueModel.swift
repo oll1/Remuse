@@ -45,6 +45,8 @@ final class QueueItem: Identifiable {
     var audioSharedWith: Int?
     var lookUp: Task<Void, Never>?
     var isLookingUp = false
+    /// Sizes of audio tracks, measured when the file is shown
+    var audioSizes: [Int: AudioSize.Measured] = [:]
     /// Tracks with checked subtitles, which are used for converting
     var checkedTracks: Set<Int> = []
     /// Set while subtitles are read for the editor
@@ -340,6 +342,14 @@ final class QueueModel {
         case .updated: item.state = .ready
         default: break
         }
+    }
+
+    /// For the sizes next to the formats. Without them everything else still works, so errors are not shown.
+    func measureAudio(of item: QueueItem) async {
+        guard let info = item.info, !item.isWorking else { return }
+        let missing = item.settings.audioTracks.filter { item.audioSizes[$0] == nil }
+        guard !missing.isEmpty, let found = try? await AudioSize.measure(info, tracks: missing) else { return }
+        item.audioSizes.merge(found) { _, new in new }
     }
 
     // MARK: Audio tracks of several files

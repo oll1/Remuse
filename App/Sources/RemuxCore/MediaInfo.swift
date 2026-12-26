@@ -25,6 +25,8 @@ public struct AudioTrack: Identifiable, Hashable, Sendable {
     public let isDefault: Bool, isCommentary: Bool
     let rank: Int
     public var isAtmos = false
+    /// Size in the file, nil when it doesn't say
+    public var bytes: Int64?
 
     static func layoutName(_ channels: Int) -> String {
         [1: "Mono", 2: "Stereo", 6: "5.1", 7: "6.1", 8: "7.1"][channels] ?? "\(channels) channels"
@@ -124,7 +126,7 @@ public struct MediaInfo: Sendable {
 
     private struct Probe: Decodable {
         struct Stream: Decodable {
-            var codec_type: String?, codec_name: String?, profile: String?, avg_frame_rate: String?, color_transfer: String?
+            var codec_type: String?, codec_name: String?, profile: String?, bit_rate: String?, duration: String?, avg_frame_rate: String?, color_transfer: String?
             var width: Int?, height: Int?, channels: Int?
             var tags: [String: String]?
             var disposition: [String: Int]?
@@ -134,6 +136,17 @@ public struct MediaInfo: Sendable {
         struct Format: Decodable { var duration: String?, tags: [String: String]? }
         var streams: [Stream]?
         var format: Format?
+    }
+
+    private static func size(of s: Probe.Stream, length: Double) -> Int64? {
+        func tag(_ name: String) -> String? { s.tags?.first { $0.key == name || $0.key.hasPrefix(name + "-") }?.value }
+        if let bytes = tag("NUMBER_OF_BYTES").flatMap({ Int64($0) }), bytes > 0, let time = tag("DURATION") {
+            // Cutting a file can leave the numbers of the whole one
+            let seconds = time.split(separator: ":").compactMap { Double($0) }.reduce(0) { $0 * 60 + $1 }
+            if abs(seconds - length) < max(5, length * 0.02) { return bytes }
+        }
+        guard let rate = s.bit_rate.flatMap({ Double($0) }), rate > 0, length > 0 else { return nil }
+        return Int64(rate / 8 * (s.duration.flatMap { Double($0) } ?? length))
     }
 
     static func parse(_ data: Data, url: URL) throws -> MediaInfo {
@@ -151,7 +164,7 @@ public struct MediaInfo: Sendable {
                 isCommentary: s.disposition?["comment"] == 1 || title.localizedCaseInsensitiveContains("commentary"),
                 rank: AudioQuality.rank(
                     AudioQuality.format(codec: s.codec_name ?? "", profile: s.profile ?? ""), channels: s.channels ?? 0, isAtmos: s.profile?.contains("Atmos") == true),
-                isAtmos: s.profile?.contains("Atmos") == true)
+                isAtmos: s.profile?.contains("Atmos") == true, bytes: size(of: s, length: Double(probe.format?.duration ?? "") ?? 0))
         }
         guard !audio.isEmpty else { throw RemuxError("No audio track found.") }
 

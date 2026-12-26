@@ -67,6 +67,8 @@ struct ItemView: View {
         }
     }
 
+    private func size(_ bytes: Int64?) -> String { bytes.map { " · " + AudioSize.text($0) } ?? "" }
+
     @ViewBuilder private func conversion(_ info: MediaInfo) -> some View {
             Section("Audio") {
                 Picker(info.audio.count > 1 ? "Main track" : "Track", selection: Binding { item.settings.audioTrack } set: { id in
@@ -80,7 +82,7 @@ struct ItemView: View {
                         if on { item.settings.extraAudio.insert(track.id) } else { item.settings.extraAudio.remove(track.id) }
                         item.audioSharedWith = nil
                     }) {
-                        Text("Also include \(track.label)")
+                        Text("Also include \(track.label)" + size(track.canBeCopied ? AudioSize.original(track, item.audioSizes) : item.audioSizes[track.id]?.alac))
                         if track.canBeCopied, item.settings.extraAudio.contains(track.id) { Text("Copied unchanged, because converting would only make it bigger.") }
                     }
                 }
@@ -93,9 +95,10 @@ struct ItemView: View {
                 }
                 let main = info.audio.first { $0.id == item.settings.audioTrack }
                 Picker("Format", selection: $item.settings.audioFormat) {
-                    Text("ALAC (lossless)").tag(AudioFormat.alac)
-                    Text("E-AC-3 (smaller)").tag(AudioFormat.eac3)
-                    if let main, main.isTrueHD { Text("\(main.isAtmos ? "Dolby Atmos" : "TrueHD") \(main.layout) (original)").tag(AudioFormat.trueHD) }
+                    let sizes = AudioFormat.allCases.map { format in size(main.flatMap { AudioSize.main(format, $0, info, item.audioSizes) }) }
+                    Text("ALAC (lossless)" + sizes[0]).tag(AudioFormat.alac)
+                    Text("E-AC-3" + sizes[1]).tag(AudioFormat.eac3)
+                    if let main, main.isTrueHD { Text("\(main.isAtmos ? "Dolby Atmos" : "TrueHD") \(main.layout) (original)" + sizes[2]).tag(AudioFormat.trueHD) }
                 }
                 if item.settings.audioFormat == .trueHD {
                     Label("Only for players that support TrueHD. Apple devices play this file without sound.", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
@@ -105,11 +108,16 @@ struct ItemView: View {
                 }
                 if let main, main.isTrueHD, item.settings.audioFormat != .trueHD {
                     Toggle(isOn: $item.settings.keepsTrueHD) {
-                        Text("Also keep the original \(main.isAtmos ? "Atmos" : "TrueHD") track")
-                        Text("Apple's players can't play it and use the converted track. It makes the file bigger.")
+                        Text("Also keep the original \(main.isAtmos ? "Atmos" : "TrueHD") track" + size(AudioSize.original(main, item.audioSizes)))
+                        Text("Apple's players can't play it and use the converted track.")
                     }
                 }
+                let all = AudioSize.all(info, item.settings, item.audioSizes)
+                if all.count > 1 {
+                    LabeledContent("All audio tracks", value: all.contains(nil) ? "…" : AudioSize.text(all.compactMap { $0 }.reduce(0, +)))
+                }
             }
+            .task(id: "\(item.id) \(item.settings.audioTracks)") { await model.measureAudio(of: item) }
             Section("Subtitles") {
                 if info.subtitles.isEmpty { Text("This file has no subtitles.").foregroundStyle(.secondary) }
                 ForEach(info.subtitles) { track in

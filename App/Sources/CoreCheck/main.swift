@@ -828,6 +828,32 @@ do {
     check("a damaged original track is noticed", damaged.audio == .different && damaged.isDifferent)
 }
 
+print("Audio sizes")
+do {
+    let long = file("sizes.mkv"), base = file("sizes")
+    try fm.createDirectory(at: base, withIntermediateDirectories: true)
+    // The first half is loud noise, the second one nearly silent, so one piece alone would be far off
+    try await ProcessRunner.run(Tools.locate("ffmpeg"), ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=d=300:s=160x90:r=5", "-f", "lavfi", "-i", "anoisesrc=d=300:r=48000:a=0.5", "-filter_complex", "[1:a]volume=0.001:enable='gt(t,150)',asplit=2[a][b];[a]pan=7.1|c0=c0|c1=0.5*c0|c2=c0|c3=0*c0|c4=0.3*c0|c5=c0|c6=0.7*c0|c7=c0[x];[b]pan=stereo|c0=c0|c1=c0[y]", "-map", "0:v", "-map", "[x]", "-map", "[y]", "-c:v", "libx264", "-c:a:0", "pcm_s16le", "-c:a:1", "ac3", "-b:a:1", "192k", long.path]) { _ in }
+    let info = try await MediaInfo.read(long)
+    let sizes = try await AudioSize.measure(info, tracks: [0, 1])
+    var s = JobSettings.suggested(for: info)
+    s.title = "Sizes"; s.audioTrack = 0; s.extraAudio = [1]
+    let made = try await MediaInfo.read(Converter(info: info, settings: s, outputFolder: base, replaceExisting: true) { _ in }.run().file)
+    let expected = AudioSize.all(info, s, sizes).map { Double($0 ?? 0) }, real = made.audio.map { Double($0.bytes ?? 0) }
+    check("estimates are close", zip(expected, real).allSatisfy { $1 > 0 && abs($0 / $1 - 1) < 0.04 } && expected.count == 2 && real.count == 2, "\(expected) \(real)")
+    s.audioFormat = .eac3
+    let small = try await MediaInfo.read(Converter(info: info, settings: s, outputFolder: base, replaceExisting: true) { _ in }.run().file)
+    check("E-AC-3", abs(Double(AudioSize.main(.eac3, info.audio[0], info, [:])!) / Double(small.audio[0].bytes ?? 1) - 1) < 0.02, "\(small.audio[0].bytes ?? 0)")
+    check("not known yet", AudioSize.main(.alac, info.audio[0], info, [:]) == nil)
+    func bytes(_ stream: String) throws -> Int64? {
+        let info = try MediaInfo.parse(Data(#"{"streams":[{"codec_type":"video"},{"codec_type":"audio",\#(stream)}],"format":{"duration":"3842.2"}}"#.utf8), url: long)
+        return info.audio[0].bytes
+    }
+    check("size from MakeMKV", try bytes(#""tags":{"NUMBER_OF_BYTES-eng":"1464112464","DURATION-eng":"01:04:02.255833333"}"#) == 1_464_112_464)
+    check("size of a longer original is not used", try bytes(#""tags":{"NUMBER_OF_BYTES":"1464112464","DURATION":"02:04:02.2"}"#) == nil)
+    check("text", AudioSize.text(1_682_580_805) == "1.7 GB" && AudioSize.text(368_900_000) == "369 MB" && AudioSize.text(999_000_000) == "1.0 GB")
+}
+
 // MARK: Quality check and season folders
 print("Quality check")
 do {
