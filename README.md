@@ -55,3 +55,7 @@ This product uses the TMDB API but is not endorsed or certified by TMDB.
 ## Known limitations
 
 - Atmos height information is lost, unless the original track is kept.
+
+## License
+
+[MIT](LICENSE). The app includes [dovi_tool](https://github.com/quietvoid/dovi_tool), also under the MIT license.
