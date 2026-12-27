@@ -10,18 +10,26 @@ public struct ContentHash: Sendable, Equatable {
     /// Such as "2026-12-27" when they were added to a finished MP4. Then it is not known whether it was still like the original.
     var added: String?
     var video: String, audio: [String]
+    /// Format and size of the video track and all audio tracks, such as "alac/1234567". Damage does not change them,
+    /// so a track is still recognized when its checksum doesn't fit. Empty in files from before version 3.
+    var kinds: [String] = []
+    /// The checksums don't fit the ID in the file, so the tag itself was damaged
+    var isBroken = false
 
     // MARK: Text
 
     /// The checksums are those of the data of the first video track and of all audio tracks, as it is stored in the file.
-    /// Version 1 was only used on December 27, 2026.
+    /// Version 3: "v3 xxh3-128 converted video=hvc1/<size>/<checksum> audio=alac/<size>/<checksum>,…"
+    /// Versions 1 (MD5) and 2 (without format and size) were only used on December 27, 2026.
     var text: String {
-        "v2 \(kind.rawValue) \(added.map { "added=\($0)" } ?? "converted") video=\(video) audio=\(audio.joined(separator: ","))"
+        let entries = kinds.count == audio.count + 1 ? zip(kinds, [video] + audio).map { "\($0)/\($1)" } : [video] + audio
+        return "v\(kinds.isEmpty ? 2 : 3) \(kind.rawValue) \(added.map { "added=\($0)" } ?? "converted") video=\(entries[0]) audio=\(entries.dropFirst().joined(separator: ","))"
     }
 
-    /// SHA-256 of the checksums. Files with the same picture and sound have the same ID, whatever their name, details and date are.
-    /// So the origin and the version of the text are left out.
-    var id: String {
+    /// SHA-256 of the checksums. Files with the same picture and sound have the same ID, whatever their name, details, date and order of tracks are.
+    /// So the origin and the version of the text are left out, and the audio tracks are sorted.
+    var id: String { id(audio.sorted()) }
+    private func id(_ audio: [String]) -> String {
         SHA256.hash(data: Data("\(kind.rawValue) video=\(video) audio=\(audio.joined(separator: ","))".utf8)).map { String(format: "%02x", $0) }.joined()
     }
     /// What is stored in the file
@@ -30,34 +38,52 @@ public struct ContentHash: Sendable, Equatable {
     init(kind: Kind = .xxh3, added: String? = nil, video: String, audio: [String]) { (self.kind, self.added, self.video, self.audio) = (kind, added, video, audio) }
     /// Nil for other text, or a newer version
     init?(_ text: String) {
-        let hashes = #/video=([0-9a-f]{32}) audio=([0-9a-f]{32}(?:,[0-9a-f]{32})*)/#
-        guard let h = text.firstMatch(of: hashes), h.range.upperBound == text.endIndex else { return nil }
-        let start = text[..<h.range.lowerBound]
-        if start == "v1 md5 " { kind = .md5 }
-        else if let m = start.wholeMatch(of: #/v2 xxh3-128 (?:converted|added=(\d{4}-\d\d-\d\d)) /#) { added = m.1.map(String.init) }
-        else { return nil }
-        (video, audio) = (String(h.1), h.2.split(separator: ",").map(String.init))
+        let parts = text.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count >= 4, parts[parts.count - 2].hasPrefix("video="), parts[parts.count - 1].hasPrefix("audio=") else { return nil }
+        let start = parts.dropLast(2).joined(separator: " ")
+        var isNew = false
+        if start == "v1 md5" { kind = .md5 }
+        else if let m = start.wholeMatch(of: #/v([23]) (md5|xxh3-128) (?:converted|added=(\d{4}-\d\d-\d\d))/#), let kind = Kind(rawValue: String(m.2)) {
+            (isNew, self.kind, added) = (m.1 == "3", kind, m.3.map(String.init))
+        } else { return nil }
+        let entries = [parts[parts.count - 2].dropFirst(6)] + parts[parts.count - 1].dropFirst(6).split(separator: ",", omittingEmptySubsequences: false)
+        var hashes: [String] = []
+        for entry in entries {
+            guard let m = entry.wholeMatch(of: #/(?:([0-9A-Za-z_.\-]{4}/\d+)/)?([0-9a-f]{32})/#), (m.1 != nil) == isNew else { return nil }
+            hashes.append(String(m.2))
+            if let kind = m.1 { kinds.append(String(kind)) }
+        }
+        (video, audio) = (hashes[0], Array(hashes.dropFirst()))
     }
     /// For the report
-    var origin: String { (kind == .md5 ? "MD5" : "XXH3 with 128 bits") + (added.map { ", added on \($0)" } ?? ", made when converting") }
+    var origin: String { (kind == .md5 ? "MD5" : "XXH3 with 128 bits") + (added.map { ", added on \($0)" } ?? ", made when converting") + (isBroken ? ", but damaged" : "") }
+    static func origin(_ tags: [String: String]) -> String? { ContentHash(tags: tags)?.origin ?? (text(in: tags).isEmpty ? nil : "Damaged, or made by a newer version of Remuse") }
     private static func text(in tags: [String: String], _ key: String = tag) -> String { tags.first { $0.key.uppercased() == key }?.value ?? "" }
     static func storedID(_ tags: [String: String]) -> String? {
         let id = text(in: tags, idTag)
         return id.isEmpty ? nil : id
     }
-    init?(tags: [String: String]) { self.init(Self.text(in: tags)) }
+    init?(tags: [String: String]) {
+        self.init(Self.text(in: tags))
+        // Until December 27, 2026, the audio tracks were not sorted for the ID
+        if let stored = Self.storedID(tags) { isBroken = stored != id && stored != id(audio) }
+    }
     /// Also those of a newer version, which are left alone
     public static func isStored(in info: MediaInfo) -> Bool { !text(in: info.tags).isEmpty }
-    /// The ID that belongs to the checksums in the file, when it is missing. It can be added without reading the file.
-    static func missingID(in info: MediaInfo) -> Metadata.Change? {
-        guard let hash = ContentHash(tags: info.tags), storedID(info.tags) != hash.id else { return nil }
-        return .init(key: idTag, value: hash.id)
+    /// What a file with checksums from an older version still needs. It can be added without reading picture and sound.
+    static func completion(of info: MediaInfo) -> [Metadata.Change] {
+        guard !isComplete(in: info), var hash = ContentHash(tags: info.tags) else { return [] }
+        if hash.kinds.isEmpty, hash.audio.count == info.audio.count, let kinds = try? kinds(of: info.url) { hash.kinds = kinds }
+        return hash.changes
     }
-    /// Nothing is left to add
-    public static func isComplete(in info: MediaInfo) -> Bool { isStored(in: info) && missingID(in: info) == nil }
+    /// Nothing is left to add. Damaged checksums stay as they are, because a new ID would hide the damage.
+    public static func isComplete(in info: MediaInfo) -> Bool {
+        guard let hash = ContentHash(tags: info.tags), !hash.isBroken else { return isStored(in: info) }
+        return storedID(info.tags) == hash.id && (!hash.kinds.isEmpty || hash.audio.count != info.audio.count)
+    }
 
     /// Room for the tag in the index, see `TrackNames.placeholder`
-    static func room(audio: Int) -> Int { 320 + 33 * audio }
+    static func room(audio: Int) -> Int { 360 + 60 * audio }
 
     /// Puts the tags into the free room of a new MP4, so that the index can stay at the start
     func write(to mp4: URL) throws {
@@ -67,22 +93,36 @@ public struct ContentHash: Sendable, Equatable {
     /// What the file says about itself. Nil for files without it, also those of other programs.
     public static func stored(in url: URL) async -> ContentHash? {
         guard Metadata.isSupported(url), let tool = try? Tools.locate("ffprobe") else { return nil }
-        guard let text = try? await ProcessRunner.output(tool, ["-v", "error", "-show_entries", "format_tags=\(tag)", "-of", "default=nw=1:nk=1", url.path]) else { return nil }
-        return ContentHash(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard let text = try? await ProcessRunner.output(tool, ["-v", "error", "-show_entries", "format_tags=\(tag),\(idTag)", "-of", "default=nw=1", url.path]) else { return nil }
+        // Such as "TAG:REMUSE_ID=…"
+        let tags = text.split(whereSeparator: \.isNewline).compactMap { line -> (String, String)? in
+            guard let at = line.firstIndex(of: "=") else { return nil }
+            return (String(line[..<at].dropFirst(4)), line[line.index(after: at)...].trimmingCharacters(in: .whitespaces))
+        }
+        return ContentHash(tags: Dictionary(tags, uniquingKeysWith: { a, _ in a }))
     }
 
     // MARK: Reading
+
+    /// Only reads the index
+    static func kinds(of url: URL) throws -> [String] {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        return try MP4Index.contents(of: MP4Index.read(file).0).map(\.kind)
+    }
 
     /// Reads the file once, for its tracks and for `whole`. `isComplete` is false when the file ends too early.
     static func read(_ url: URL, _ kind: Kind = .xxh3, whole: [Checksum] = [], fromDrive: Bool = true, read: (Int64) -> Void = { _ in }) throws -> (hash: ContentHash, isComplete: Bool) {
         let tracks = try {
             let file = try FileHandle(forReadingFrom: url)
             defer { try? file.close() }
-            return try MP4Index.tracks(in: MP4Index.read(file).0).map { (chunks: $0, sum: kind == .md5 ? OldChecksum<Insecure.MD5>() as Checksum : XXH3()) }
+            return try MP4Index.contents(of: MP4Index.read(file).0).map { (kind: $0.kind, chunks: $0.chunks, sum: kind == .md5 ? OldChecksum<Insecure.MD5>() as Checksum : XXH3()) }
         }()
-        let isComplete = try FileReader.read(url, whole: whole, tracks: tracks, fromDrive: fromDrive, read: read)
+        let isComplete = try FileReader.read(url, whole: whole, tracks: tracks.map { ($0.chunks, $0.sum) }, fromDrive: fromDrive, read: read)
         let sums = tracks.map { $0.sum.value().map { String(format: "%02x", $0) }.joined() }
-        return (.init(kind: kind, video: sums[0], audio: Array(sums.dropFirst())), isComplete)
+        var hash = ContentHash(kind: kind, video: sums[0], audio: Array(sums.dropFirst()))
+        hash.kinds = tracks.map(\.kind)
+        return (hash, isComplete)
     }
 
     /// For a file that is known to be fine. `progress` is between 0 and 1.
@@ -108,19 +148,55 @@ public struct ContentHash: Sendable, Equatable {
     }
     func check(_ url: URL) async throws -> [FrameCheck.Line] { lines(try await current(url)) }
 
-    func isSame(_ now: ContentHash) -> Bool { video == now.video && audio == now.audio }
+    /// Which stored checksum belongs to each audio track of the file, because another program may have moved, removed or added tracks.
+    /// `hashes` is nil before the file was read. Then a track without a sure match gets none.
+    func places(_ now: [String], hashes: [String]?) -> [Int?] {
+        let count = hashes?.count ?? now.count
+        var result = [Int?](repeating: nil, count: count), free = Array(audio.indices)
+        func pair(_ fits: (Int, Int) -> Bool) {
+            // Those in the same place first, so that equal tracks are not mixed up
+            for i in 0..<count where result[i] == nil && free.contains(i) && fits(i, i) { result[i] = i; free.removeAll { $0 == i } }
+            for i in 0..<count where result[i] == nil {
+                if let at = free.firstIndex(where: { fits(i, $0) }) { result[i] = free.remove(at: at) }
+            }
+        }
+        let isKnown = kinds.count == audio.count + 1 && now.count == count
+        if let hashes { pair { hashes[$0] == audio[$1] } }
+        if isKnown { pair { now[$0] == kinds[$1 + 1] } }
+        // Something is wrong with what is left, or there is nothing else to go by
+        if hashes != nil || (!isKnown && count == audio.count) { pair { _, _ in true } }
+        return result
+    }
+    private func places(_ now: ContentHash) -> [Int?] { places(Array(now.kinds.dropFirst()), hashes: now.audio) }
 
-    /// What to show next to a checksum
+    /// Nil when it can't be said, because the stored checksums are damaged.
+    /// Audio tracks that another program removed or added are no damage.
+    func isSame(_ now: ContentHash) -> Bool? {
+        let isSame = video == now.video && zip(places(now), now.audio).allSatisfy { place, hash in place.map { audio[$0] == hash } ?? true }
+        return isSame ? true : isBroken ? nil : false
+    }
+
+    /// The stored checksum of each audio track, and what to show next to it
+    func results(_ now: ContentHash) -> [(hash: String, note: FrameCheck.Line)?] {
+        zip(places(now), now.audio).map { place, hash in place.map { (audio[$0], note(audio[$0] == hash)) } }
+    }
     func note(_ isSame: Bool) -> FrameCheck.Line {
-        .init(text: isSame ? "Not changed since \(added ?? "the conversion")" : "Damaged, or changed by another program", isSame: isSame)
+        .init(text: isSame ? "Not changed since \(added ?? "the conversion")" : isBroken ? "Can't be checked, the stored checksum is damaged" : "Damaged, or changed by another program", isSame: isSame)
     }
 
     public func lines(_ now: ContentHash) -> [FrameCheck.Line] {
         let since = added.map { "\($0), when its checksum was added" } ?? "the conversion"
         func line(_ what: String, _ isSame: Bool) -> FrameCheck.Line {
-            .init(text: isSame ? "\(what) is unchanged since \(since)." : "\(what) is damaged, or was changed by another program.", isSame: isSame)
+            .init(text: isSame ? "\(what) is unchanged since \(since)." : isBroken ? "\(what) can't be checked, because the stored checksum is damaged." : "\(what) is damaged, or was changed by another program.", isSame: isSame)
         }
-        guard now.audio.count == audio.count else { return [line("The picture", now.video == video), .init(text: "The number of audio tracks has changed.", isSame: false)] }
-        return [line("The picture", now.video == video)] + audio.indices.map { line(audio.count > 1 ? "Audio track \($0 + 1)" : "The sound", now.audio[$0] == audio[$0]) }
+        let places = places(now), missing = audio.count - places.count { $0 != nil }
+        var lines = [line("The picture", now.video == video)] + places.enumerated().map { i, place in
+            let name = now.audio.count > 1 ? "Audio track \(i + 1)" : "The sound"
+            guard let place else { return .init(text: "\(name) was added later by another program, so there is no checksum for it.", isSame: false) }
+            return line(name, audio[place] == now.audio[i])
+        }
+        if missing > 0 { lines.append(.init(text: missing == 1 ? "One audio track was removed by another program." : "\(missing) audio tracks were removed by another program.", isSame: false)) }
+        if isBroken { lines.append(.init(text: "The checksums in the file don't fit their unique ID, so a part of them is damaged.", isSame: false)) }
+        return lines
     }
 }

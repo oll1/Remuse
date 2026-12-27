@@ -1,4 +1,5 @@
 import AVFoundation
+import CryptoKit
 import Foundation
 @testable import RemuxCore
 
@@ -26,7 +27,9 @@ func checkStoredHashes(_ output: URL, source: URL, in folder: URL) async throws 
     later.added = "2026-12-27"
     check("hash: text with a date", ContentHash(later.text) == later && later.lines(two)[0].text.contains("since 2026-12-27") && two.lines(two)[0].text.contains("since the conversion"), later.text)
     // Made with shasum -a 256
-    check("id: right, and the same with a date", two.id == "4905ded4ccbe8784fbb956a88a3cad71f76eabdb7ca3c3307fd5d8353e793290" && later.id == two.id && ContentHash(video: a, audio: [b, a]).id != two.id, two.id)
+    check("id: right, and the same with a date", two.id == "4905ded4ccbe8784fbb956a88a3cad71f76eabdb7ca3c3307fd5d8353e793290" && later.id == two.id && ContentHash(video: a, audio: [b, a]).id == two.id && ContentHash(video: b, audio: [a, a]).id != two.id, two.id)
+    checkMatching()
+    try await checkMovedTracks(in: folder)
     check("hash: first version", ContentHash("v1 md5 video=\(a) audio=\(a),\(b)") == .init(kind: .md5, video: a, audio: [a, b]))
     // Made with xxhsum -H2
     let data = Data((0..<3_000_001).map { UInt8(truncatingIfNeeded: ($0 * 31) >> 7) }), whole = XXH3(), pieces = XXH3()
@@ -90,7 +93,7 @@ func checkStoredHashes(_ output: URL, source: URL, in folder: URL) async throws 
     func fresh(_ tag: String) throws {
         try? fm.removeItem(at: old)
         try fm.copyItem(at: output, to: old)
-        _ = try MP4Index.replace(in: old) { index, _ in (Data(), try Metadata.apply([.init(key: ContentHash.tag, value: tag)], to: index)) }
+        _ = try MP4Index.replace(in: old) { index, _ in (Data(), try Metadata.apply([.init(key: ContentHash.tag, value: tag), .init(key: ContentHash.idTag, value: "")], to: index)) }
     }
     let md5 = try ContentHash.read(output, .md5).hash
     try fresh("v1 md5 video=\(md5.video) audio=\(md5.audio[0])")
@@ -98,10 +101,11 @@ func checkStoredHashes(_ output: URL, source: URL, in folder: URL) async throws 
     try fresh("")
     check("hash: no tag", await ContentHash.stored(in: old) == nil)
     // Files from before the ID
-    try fresh(stored.text)
-    _ = try MP4Index.replace(in: old) { index, _ in (Data(), try Metadata.apply([.init(key: ContentHash.idTag, value: "")], to: index)) }
+    var before = stored
+    before.kinds = []
+    try fresh(before.text)
     let noID = try await MediaInfo.read(old), fixed = try await Metadata.update(old, [], addsChecksums: true)
-    check("id: added to checksums from before", !ContentHash.isComplete(in: noID) && ContentHash.isStored(in: noID) && ContentHash.isComplete(in: fixed) && ContentHash.storedID(fixed.tags) == stored.id && ContentHash(tags: fixed.tags) == stored)
+    check("id: added to checksums from before", !ContentHash.isComplete(in: noID) && ContentHash.isStored(in: noID) && ContentHash.isComplete(in: fixed) && ContentHash.storedID(fixed.tags) == stored.id && ContentHash(tags: fixed.tags) == stored && before.text.hasPrefix("v2 ") && stored.text.hasPrefix("v3 "))
     try fresh("")
     let without = try await Metadata.update(old, [])
     check("hash: only added on request", !ContentHash.isStored(in: without))
@@ -130,4 +134,69 @@ func checkStoredHashes(_ output: URL, source: URL, in folder: URL) async throws 
     let index = try MP4Index.read(FileHandle(forReadingFrom: output)).0
     let changed = try Metadata.apply(two.changes, to: index)
     check("hash: only one tag", changed.ranges(of: Data("REMUSE_HASH".utf8)).count == 1 && changed.ranges(of: Data("REMUSE_ID".utf8)).count == 1 && changed.range(of: Data(two.text.utf8)) != nil)
+}
+
+private func checkMatching() {
+    let v = String(repeating: "0", count: 32), a = String(repeating: "a", count: 32), b = String(repeating: "b", count: 32), c = String(repeating: "c", count: 32), bad = String(repeating: "d", count: 32)
+    func hash(_ audio: [(String, String)], video: String? = nil) -> ContentHash {
+        var h = ContentHash(video: video ?? v, audio: audio.map(\.1))
+        h.kinds = ["hvc1/9"] + audio.map(\.0)
+        return h
+    }
+    let stored = hash([("alac/1", a), ("ac-3/2", b), ("ac-3/2", c)])
+    /// Which stored checksum each track gets, and whether it fits
+    func found(_ now: ContentHash, _ stored: ContentHash) -> [String] { stored.results(now).map { $0.map { String($0.hash.prefix(1)) + ($0.note.isSame ? "" : "!") } ?? "-" } }
+    check("match: text with format and size", ContentHash(stored.text) == stored && stored.text == "v3 xxh3-128 converted video=hvc1/9/\(v) audio=alac/1/\(a),ac-3/2/\(b),ac-3/2/\(c)", stored.text)
+    check("match: broken texts", [stored.text.replacingOccurrences(of: "alac/1/", with: ""), stored.text.replacingOccurrences(of: "v3", with: "v4"), stored.text + ",", String(stored.text.dropLast())].allSatisfy { ContentHash($0) == nil })
+    let moved = hash([("ac-3/2", c), ("alac/1", a), ("ac-3/2", b)])
+    check("match: moved tracks", found(moved, stored) == ["c", "a", "b"] && stored.isSame(moved) == true && stored.lines(moved).allSatisfy(\.isSame) && moved.id == stored.id)
+    let removed = hash([("ac-3/2", b)])
+    check("match: removed tracks", found(removed, stored) == ["b"] && stored.isSame(removed) == true && stored.lines(removed).last?.text == "2 audio tracks were removed by another program.")
+    let added = hash([("mp4a/7", bad), ("alac/1", a), ("ac-3/2", b), ("ac-3/2", c)])
+    check("match: added track", found(added, stored) == ["-", "a", "b", "c"] && stored.isSame(added) == true && stored.lines(added)[1].text.contains("added later"))
+    let both = hash([("ac-3/2", b), ("alac/1", bad), ("ac-3/2", c)])
+    check("match: moved and damaged", found(both, stored) == ["b", "a!", "c"] && stored.isSame(both) == false, "\(found(both, stored))")
+    check("match: same format and size, one damaged", found(hash([("ac-3/2", bad), ("alac/1", a), ("ac-3/2", b)]), stored) == ["c!", "a", "b"])
+    check("match: damaged picture", stored.isSame(hash([("alac/1", a), ("ac-3/2", b), ("ac-3/2", c)], video: bad)) == false)
+    check("match: before reading", stored.places(["ac-3/2", "alac/1", "ac-3/2", "mp4a/7"], hashes: nil) == [1, 0, 2, nil], "\(stored.places(["ac-3/2", "alac/1", "ac-3/2", "mp4a/7"], hashes: nil))")
+    let old = ContentHash(video: v, audio: [b, a])
+    check("match: older checksums", old.places(["x", "y"], hashes: nil) == [0, 1] && old.places(["x"], hashes: nil) == [nil] && found(hash([("alac/1", a), ("ac-3/2", b)]), old) == ["a", "b"])
+    // The ID of the first version was made without sorting
+    let first = "\(SHA256.hash(data: Data("xxh3-128 video=\(v) audio=\(b),\(a)".utf8)).map { String(format: "%02x", $0) }.joined())"
+    check("match: ID of the first version", ContentHash(tags: ["REMUSE_HASH": old.text, "remuse_id": first])?.isBroken == false && first != old.id)
+    let broken = ContentHash(tags: ["REMUSE_HASH": stored.text.replacingOccurrences(of: a, with: bad), "REMUSE_ID": stored.id])
+    check("match: damaged checksums are not damaged sound", broken?.isBroken == true && broken?.isSame(stored) == nil && broken?.lines(stored).contains { $0.text.contains("can't be checked") } == true && broken?.lines(stored).contains { $0.text.contains("is damaged, or") } == false)
+}
+
+/// Files that another program changed
+private func checkMovedTracks(in folder: URL) async throws {
+    let ffmpeg = try Tools.locate("ffmpeg"), first = folder.appendingPathComponent("two.mp4")
+    _ = try await ProcessRunner.output(ffmpeg, ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=24:d=4", "-f", "lavfi", "-i", "anoisesrc=d=4:seed=1", "-f", "lavfi", "-i", "anoisesrc=d=4:seed=2",
+        "-map", "0", "-map", "1", "-map", "2", "-c:v", "libx265", "-x265-params", "log-level=error", "-tag:v", "hvc1", "-c:a:0", "alac", "-c:a:1", "ac3", first.path])
+    _ = try await Metadata.update(first, [], addsChecksums: true)
+    guard let stored = await ContentHash.stored(in: first) else { throw RemuxError("No checksum stored") }
+    check("moved: format and size", stored.kinds.map { String($0.prefix(5)) } == ["hvc1/", "alac/", "ac-3/"], "\(stored.kinds)")
+    func copy(_ name: String, _ maps: [String]) async throws -> URL {
+        let url = folder.appendingPathComponent(name)
+        _ = try await ProcessRunner.output(ffmpeg, ["-v", "error", "-y", "-i", first.path] + maps.flatMap { ["-map", $0] } + ["-c", "copy", "-movflags", "use_metadata_tags", url.path])
+        return url
+    }
+    for (name, maps, want) in [("swapped.mp4", ["0:v", "0:a:1", "0:a:0"], [1, 0]), ("removed.mp4", ["0:v", "0:a:1"], [1])] {
+        let url = try await copy(name, maps), result = try await DamageCheck(nil).check(url, full: true)
+        var report = try await FileReport.read(url)
+        func shown() -> [FileReport.Line] { FileReport.sections(report, nil).filter { $0.title.hasPrefix("Audio") }.flatMap(\.lines).filter { $0.label == "Checksum (XXH3)" } }
+        let before = shown().map(\.left)
+        report.currentHash = try await stored.current(url)
+        check("moved: \(name)", result == .contentSame && before == want.map { stored.audio[$0] } && shown().map(\.left) == before && shown().allSatisfy { $0.leftNote?.isSame == true }, "\(result) \(before)")
+    }
+    // One wrong character in the tag
+    let url = folder.appendingPathComponent("tag.mp4")
+    try FileManager.default.copyItem(at: first, to: url)
+    var wrong = stored
+    wrong.video = String(stored.video.reversed())
+    _ = try MP4Index.replace(in: url) { index, _ in (Data(), try Metadata.apply([wrong.changes[0]], to: index)) }
+    let result = try await DamageCheck(nil).check(url, full: true), info = try await MediaInfo.read(url)
+    check("moved: damaged tag is no damaged picture", result == .new && ContentHash.isComplete(in: info) && ContentHash.completion(of: info).isEmpty, "\(result)")
+    let report = try await FileReport.read(url)
+    check("moved: damaged tag is shown", report.general.contains { $0.label == "Checksums" && $0.value.hasSuffix("but damaged") })
 }

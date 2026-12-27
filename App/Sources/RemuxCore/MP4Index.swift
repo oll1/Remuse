@@ -61,11 +61,13 @@ enum MP4Index {
     struct Chunk: Equatable { let start: UInt64, end: UInt64 }
 
     /// Where the data of the first video track and of all audio tracks is, in the order of playing
-    static func tracks(in index: Data) throws -> [[Chunk]] {
+    static func tracks(in index: Data) throws -> [[Chunk]] { try contents(of: index).map(\.chunks) }
+    /// `kind`: format and size in bytes, such as "alac/1234567"
+    static func contents(of index: Data) throws -> [(kind: String, chunks: [Chunk])] {
         let unsupported = RemuxError("The structure of this MP4 is not supported.")
         guard let moov = boxes(index, 0..<index.count).first, moov.type == "moov" else { throw unsupported }
         func child(_ b: Box?, _ type: String) -> Box? { b.flatMap { b in boxes(index, b.body..<b.end).first { $0.type == type } } }
-        var video: [Chunk]?, audio: [[Chunk]] = []
+        var video: (kind: String, chunks: [Chunk])?, audio: [(kind: String, chunks: [Chunk])] = []
         for track in boxes(index, moov.body..<moov.end) where track.type == "trak" {
             let media = child(track, "mdia")
             guard let handler = child(media, "hdlr"), handler.end - handler.body >= 12 else { continue }
@@ -73,10 +75,15 @@ enum MP4Index {
             guard kind == "soun" || (kind == "vide" && video == nil) else { continue }
             let table = child(child(media, "minf"), "stbl")
             guard let sizes = child(table, "stsz"), let groups = child(table, "stsc"), let places = child(table, "stco") ?? child(table, "co64") else { throw unsupported }
-            let found = try chunks(index, sizes, groups, places, isLarge: places.type == "co64")
+            let parts = try chunks(index, sizes, groups, places, isLarge: places.type == "co64")
+            // The name of the first description of the data
+            guard let about = child(table, "stsd"), about.end - about.body >= 16 else { throw unsupported }
+            let allowed = Set("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-.".utf8)
+            let format = String(decoding: index[about.body + 12..<about.body + 16].map { allowed.contains($0) ? $0 : UInt8(ascii: "_") }, as: Unicode.ASCII.self)
+            let found = (kind: "\(format)/\(parts.reduce(0) { $0 + $1.end - $1.start })", chunks: parts)
             if kind == "vide" { video = found } else { audio.append(found) }
         }
-        guard let video, !video.isEmpty, !audio.isEmpty else { throw unsupported }
+        guard let video, !video.chunks.isEmpty, !audio.isEmpty else { throw unsupported }
         return [video] + audio
     }
 

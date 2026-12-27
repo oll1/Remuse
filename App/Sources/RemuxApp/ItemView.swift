@@ -72,7 +72,7 @@ struct ItemView: View {
             if !item.hasChecksums {
                 Toggle(isOn: Binding { model.addsChecksums } set: { model.addsChecksums = $0 }) {
                     Text("Add checksums")
-                    Text(item.info.map(ContentHash.isStored) == true ? "The checksums are already in this file, only their unique ID is added. This takes a moment. Applies to all files."
+                    Text(item.info.map(ContentHash.isStored) == true ? "The checksums are already in this file, only the unique ID and the format and size of the tracks are added. This takes a moment. Applies to all files."
                         : "Later, they show whether picture or sound was damaged on the drive. The whole file is read, so the update takes longer. Applies to all files.")
                 }
             }

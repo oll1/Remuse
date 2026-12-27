@@ -104,8 +104,8 @@ public enum Metadata {
             // For example an MP4 for streaming, which has several indexes
             guard (try? MP4Index.tracks(in: MP4Index.read(FileHandle(forReadingFrom: url)).0)) != nil else { throw RemuxError("Checksums can't be made for this kind of MP4. Turn off “Add checksums” to update the rest.") }
             changes += try await ContentHash.make(url, added: .now, progress: progress).changes
-        } else if addsChecksums, let id = ContentHash.missingID(in: before) {
-            changes.append(id)
+        } else if addsChecksums {
+            changes += ContentHash.completion(of: before)
         }
         guard chapters || names || !changes.isEmpty || poster != nil else { return before }
         let undo = try await Task.detached { [changes] in

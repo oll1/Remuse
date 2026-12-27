@@ -63,7 +63,8 @@ public struct FileReport: Sendable {
         async let first = try? ProcessRunner.output(tool, ["-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1", "-show_frames", "-of", "json", url.path])
         let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? nil
         async let start = try? beginning(of: url)
-        return try await parse(Data(all.utf8), frame: Data((first ?? "").utf8), start: start ?? Data(), bytes: bytes, url: url)
+        async let kinds = Metadata.isSupported(url) ? try? ContentHash.kinds(of: url) : nil
+        return try await parse(Data(all.utf8), frame: Data((first ?? "").utf8), start: start ?? Data(), bytes: bytes, url: url, kinds: kinds ?? [])
     }
 
     /// The first frame as it is stored, where encoders leave their name
@@ -113,7 +114,7 @@ public struct FileReport: Sendable {
         var streams: [Stream]?, format: Format?, chapters: [Chapter]?, frames: [Frame]?
     }
 
-    static func parse(_ data: Data, frame: Data = Data(), start: Data = Data(), bytes: Int64?, url: URL) throws -> FileReport {
+    static func parse(_ data: Data, frame: Data = Data(), start: Data = Data(), bytes: Int64?, url: URL, kinds: [String] = []) throws -> FileReport {
         let probe = try JSONDecoder().decode(Probe.self, from: data), streams = probe.streams ?? []
         let isPicture = { (s: Probe.Stream) in s.disposition?["attached_pic"] == 1 }
         guard let v = streams.first(where: { $0.codec_type == "video" && !isPicture($0) }) else { throw RemuxError("No video track found.") }
@@ -147,14 +148,17 @@ public struct FileReport: Sendable {
 
         let tags = Dictionary((probe.format?.tags ?? [:]).map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { a, _ in a })
         // Next to the tracks they belong to
-        let hash = ContentHash(tags: tags), audioHashes = hash?.audio.count == streams.count { $0.codec_type == "audio" } ? hash?.audio ?? [] : []
+        let hash = ContentHash(tags: tags), sounds = streams.count { $0.codec_type == "audio" }
+        let audioHashes = hash.map { hash in
+            hash.places(kinds.isEmpty ? [String](repeating: "", count: sounds) : Array(kinds.dropFirst()), hashes: nil).map { $0.map { hash.audio[$0] } }
+        } ?? []
         let hashLabel = "Checksum (\(hash?.kind == .md5 ? "MD5" : "XXH3"))"
         let container = probe.format?.format_name ?? ""
         let general = lines([
             ("Container", container.contains("matroska") ? "Matroska (MKV)" : container.contains("mp4") ? "MP4" : container == "mpegts" ? "Blu-ray stream (M2TS)" : container),
             ("Size", bytes.map(Self.size)), ("Length", length > 0 ? formatDuration(length) : nil), ("Bit rate", rate(bytes)),
             ("Title", tags["title"]), ("Created at", tags["creation_time"].map(Self.localTime)), ("Created by", tags["encoder"]),
-            ("Cover picture", streams.contains(where: isPicture) ? "Yes" : nil), ("Checksums", hash?.origin), ("Unique ID", ContentHash.storedID(tags)),
+            ("Cover picture", streams.contains(where: isPicture) ? "Yes" : nil), ("Checksums", ContentHash.origin(tags)), ("Unique ID", ContentHash.storedID(tags)),
         ])
 
         let codec = v.codec_name ?? "", width = v.width ?? 0, height = v.height ?? 0
@@ -371,23 +375,30 @@ public struct FileReport: Sendable {
         return rows
     }
 
-    /// The checksum row with the result of the check, once there is one
-    private func checked(_ rows: [Row], _ hash: (ContentHash) -> String?) -> [Row] {
-        guard let contentHash, let currentHash else { return rows }
-        return rows.map { row in
-            guard row.label.hasPrefix("Checksum (") else { return row }
+    /// With the result of the check next to the checksum, once there is one
+    private func checkedVideo(_ isDisc: Bool) -> [Row] {
+        videoRows(isDisc).map { row in
+            guard let contentHash, let currentHash, row.label.hasPrefix(Self.checksum) else { return row }
             var row = row
-            row.note = contentHash.note(row.value == hash(currentHash))
+            row.note = contentHash.note(contentHash.video == currentHash.video)
             return row
         }
     }
+    /// Only after the check it is sure which checksum belongs to which track
     private var checkedAudio: [Track] {
-        audio.enumerated().map { i, track in
+        guard let contentHash, let currentHash, currentHash.audio.count == audio.count else { return audio }
+        return zip(audio, contentHash.results(currentHash)).map { track, result in
             var track = track
-            track.rows = checked(track.rows) { $0.audio.indices.contains(i) ? $0.audio[i] : nil }
+            track.rows.removeAll { $0.label.hasPrefix(Self.checksum) }
+            if let result {
+                var row = Row(Self.checksum + "\(contentHash.kind == .md5 ? "MD5" : "XXH3"))", result.hash)
+                row.note = result.note
+                track.rows.append(row)
+            }
             return track
         }
     }
+    private static let checksum = "Checksum ("
 
     // MARK: Side by side
 
@@ -441,7 +452,7 @@ public struct FileReport: Sendable {
         var all = [
             withScore ? section("Quality", left?.scoreRows(isDisc), right?.scoreRows(isDisc)) : nil, section("General", left?.general, right?.general),
             section("Details", left?.tags, right?.tags),
-            section("Video", left.map { $0.checked($0.videoRows(isDisc), \.video) }, right.map { $0.checked($0.videoRows(isDisc), \.video) }), section("Dolby Vision", left?.dolbyRows, right?.dolbyRows),
+            section("Video", left?.checkedVideo(isDisc), right?.checkedVideo(isDisc)), section("Dolby Vision", left?.dolbyRows, right?.dolbyRows),
         ].compactMap { $0 }
         all += tracks("Audio", left?.checkedAudio ?? [], right?.checkedAudio ?? [], [
             { $0.language == $1.language && $0.format == $1.format && $0.channels == $1.channels && $0.isSigns == $1.isSigns }, { $0.language == $1.language && $0.isSigns == $1.isSigns },
