@@ -16,17 +16,9 @@ public enum DolbyLayer: Sendable, Equatable {
     /// Looks at one second in five places. Nil when the file has no such layer.
     public static func read(_ info: MediaInfo) async throws -> DolbyLayer? {
         guard info.canKeepDolbyVision, info.duration > 0 else { return nil }
-        let tool = try DolbyVisionMP4.tool(), fm = FileManager.default, work = fm.temporaryDirectory.appendingPathComponent("Remuse-\(UUID().uuidString)")
-        try fm.createDirectory(at: work, withIntermediateDirectories: true)
-        defer { try? fm.removeItem(at: work) }
         var found: DolbyLayer?
-        for place in [0.5, 0.25, 0.75, 0.05, 0.95] {
-            let video = work.appendingPathComponent("piece.hevc"), data = work.appendingPathComponent("piece.bin")
-            _ = try await ProcessRunner.output(
-                Tools.locate("ffmpeg"),
-                ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-ss", String(format: "%.3f", info.duration * place), "-t", "1", "-i", info.url.path, "-map", "0:v:0", "-c", "copy", "-bsf:v", "hevc_mp4toannexb", "-f", "hevc", video.path])
-            _ = try await ProcessRunner.output(tool, ["extract-rpu", video.path, "-o", data.path])
-            let layer = parse(try await ProcessRunner.output(tool, ["info", "-s", data.path]))
+        for place in DolbyVisionMP4.places {
+            let layer = parse(try await DolbyVisionMP4.summary(of: info.url, at: info.duration * place))
             if layer == .fel { return .fel }
             found = found ?? layer
         }
@@ -44,6 +36,22 @@ public enum DolbyLayer: Sendable, Equatable {
 /// ffmpeg writes the MP4 from the original without the second picture layer, so all times stay right.
 /// Then the small Dolby block of every frame is replaced in place. The picture itself is not touched.
 enum DolbyVisionMP4 {
+    /// Where samples are taken, as parts of the length. The middle comes first, because there are no logos or credits.
+    static let places = [0.5, 0.25, 0.75, 0.05, 0.95]
+
+    /// What dovi_tool says about one second of a video
+    static func summary(of url: URL, at seconds: Double) async throws -> String {
+        let tool = try tool(), fm = FileManager.default, work = fm.temporaryDirectory.appendingPathComponent("Remuse-\(UUID().uuidString)")
+        try fm.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: work) }
+        let video = work.appendingPathComponent("piece.hevc"), data = work.appendingPathComponent("piece.bin")
+        _ = try await ProcessRunner.output(
+            Tools.locate("ffmpeg"),
+            ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-ss", String(format: "%.3f", seconds), "-t", "1", "-i", url.path, "-map", "0:v:0", "-c", "copy", "-bsf:v", "hevc_mp4toannexb", "-f", "hevc", video.path])
+        _ = try await ProcessRunner.output(tool, ["extract-rpu", video.path, "-o", data.path])
+        return try await ProcessRunner.output(tool, ["info", "-s", data.path])
+    }
+
     static func tool() throws -> URL {
         let folder = (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])).deletingLastPathComponent()
         let file = folder.appendingPathComponent("dovi_tool")

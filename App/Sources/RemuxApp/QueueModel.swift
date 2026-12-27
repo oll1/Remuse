@@ -129,12 +129,13 @@ final class QueueItem: Identifiable {
 final class QueueModel {
     var items: [QueueItem] = []
     var selection: QueueItem.ID?
-    enum Tab { case convert, rip }
+    enum Tab { case convert, rip, info }
     var tab = Tab.convert { didSet { if tab == .rip { disc.open() } else { disc.close() } } }
     private(set) var isRunning = false
     /// False while only files that convert by themselves are worked on
     private var runsAll = false
     let disc = DiscModel()
+    let info = InfoModel()
     let tools = ToolsModel()
     let updates = UpdateModel()
     /// Applies to all files
@@ -298,8 +299,15 @@ final class QueueModel {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = true
-        panel.allowedContentTypes = ["mkv", "m2ts", "mp4", "m4v", "mov"].compactMap { UTType(filenameExtension: $0) } + [.folder]
+        panel.allowedContentTypes = Self.videoTypes + [.folder]
         if panel.runModal() == .OK { add(panel.urls) }
+    }
+    static let videoTypes = ["mkv", "m2ts", "mp4", "m4v", "mov"].compactMap { UTType(filenameExtension: $0) }
+
+    /// One file, or two next to each other
+    func showInfo(_ files: [URL]) {
+        info.show(files)
+        tab = .info
     }
 
     // MARK: Editing

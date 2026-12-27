@@ -23,6 +23,15 @@ How to run, check and repair Remuse, and why it works the way it does. Features 
 - Titles under 2 minutes are not shown. Only one drive is used at a time.
 - MKVs are never overwritten, and only deleted after converting if that is turned on in the settings. A Blu-ray episode takes about 13 GB, plus the MP4.
 
+## Look into a file or compare two
+
+1. Switch to the Info view (the "i" at the top, or ⌘3) and drop in one or two files. Or right-click a file in the queue and choose "Show Info" or "Compare with the Original".
+2. Differences have an orange background and a ≠ sign. The filter button at the top hides everything else.
+3. For Dolby Vision, "Measure Dolby Vision Layers" shows the size of the second layer, the Dolby data and the picture. The whole file is read: about 20 seconds for 20 GB from the internal disk, longer from a network drive.
+
+- An MKV and its MP4 always differ in some points, such as the container and the names of the tracks. "Size of the picture" should be the same. It is only a size: whether the video is bit-identical is checked while converting.
+- FEL or MEL and the black bars come from five samples of one second, not from the whole video.
+
 ## Convert a series
 
 1. If the files are on a network drive, connect it in Finder first.
@@ -201,7 +210,9 @@ Check what is listed before deleting it.
 | Titles are sorted by playlist number, or by the number of the video file when there are episodes without a playlist | MakeMKV listed the episodes of some series backwards, so they got the wrong numbers. DVDs have no such numbers and keep MakeMKV's order |
 | Of copies with the same video, the one with the best English sound, then the most languages and subtitles, is preselected | Some discs have every episode twice as a playlist, once with English sound only |
 | MakeMKV is stopped after 3 minutes without a sign of life | It once hung for an hour while listing the drives |
-| Convert and Rip are separate views, Convert comes first | The disc is only read when the Rip view is open. A read or rip that was started goes on when you switch back |
+| Convert, Rip and Info are separate views, Convert comes first | The disc is only read when the Rip view is open. A read or rip that was started goes on when you switch back |
+| The Info view matches tracks by language and content, not by their number | The MP4 can have them in another order. Full subtitles are never put next to signs. A missing track counts as one difference |
+| The layers are only measured on request | The size of the second layer is stored nowhere, so all of the file has to be read |
 | Nothing is ripped without pressing Rip | Opening the Rip view only reads the titles |
 | No cast, director or age rating | Apple stores them in a special format that needs an extra tool |
 | Touch Bar only while the app is in front | macOS has no official way to show it over other apps |

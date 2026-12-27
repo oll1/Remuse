@@ -31,6 +31,7 @@ Drop in MKV files or a folder (subfolders are included), check the title and tra
 
 - **File names** fill in the fields, for example `Movie (2022) - 2160p.mkv` or `Show (2015) - S01E02 - Episode Title.mkv`.
 - **Rip Blu-rays and DVDs** with [MakeMKV](https://www.makemkv.com): switch to the Rip view and insert a disc. Its titles are read, and the movie or episodes are preselected. The lengths from TMDB help to check the episode numbers. Choose the title, press Rip, and series are converted to MP4 right afterwards. Movies stay MKV.
+- **Info:** the third view shows what is inside a file: video, HDR, Dolby Vision, audio, subtitles, details and chapters. Drop two files, such as an MKV and its MP4, to compare them. Differences are marked. "Measure Dolby Vision Layers" reads the whole file and shows how big the second layer is.
 - **Progress on the Dock icon:** an orange bar for ripping, a blue one for converting.
 - **Audio:** the best English track is chosen: lossless first, then the most channels. A rip only contains this one, unless you choose more languages.
 - **Touch Bar:** shows the queue, the progress and a Start/Stop button while the app is in front.

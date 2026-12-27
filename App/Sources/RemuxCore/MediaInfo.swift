@@ -138,12 +138,17 @@ public struct MediaInfo: Sendable {
         var format: Format?
     }
 
+    /// Seconds in all "DURATION" tags. After cutting, a new one can stand next to the "DURATION-eng" of the whole file.
+    static func lengths(_ tags: [String: String]?) -> [Double] {
+        (tags ?? [:]).filter { $0.key == "DURATION" || $0.key.hasPrefix("DURATION-") }.map { $0.value.split(separator: ":").compactMap { Double($0) }.reduce(0) { $0 * 60 + $1 } }
+    }
+
     private static func size(of s: Probe.Stream, length: Double) -> Int64? {
         func tag(_ name: String) -> String? { s.tags?.first { $0.key == name || $0.key.hasPrefix(name + "-") }?.value }
-        if let bytes = tag("NUMBER_OF_BYTES").flatMap({ Int64($0) }), bytes > 0, let time = tag("DURATION") {
+        if let bytes = tag("NUMBER_OF_BYTES").flatMap({ Int64($0) }), bytes > 0 {
             // Cutting a file can leave the numbers of the whole one
-            let seconds = time.split(separator: ":").compactMap { Double($0) }.reduce(0) { $0 * 60 + $1 }
-            if abs(seconds - length) < max(5, length * 0.02) { return bytes }
+            let lengths = lengths(s.tags)
+            if !lengths.isEmpty, lengths.allSatisfy({ abs($0 - length) < max(5, length * 0.02) }) { return bytes }
         }
         guard let rate = s.bit_rate.flatMap({ Double($0) }), rate > 0, length > 0 else { return nil }
         return Int64(rate / 8 * (s.duration.flatMap { Double($0) } ?? length))

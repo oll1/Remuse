@@ -1,7 +1,7 @@
 import RemuxCore
 import SwiftUI
 
-/// Converting and ripping side by side, each with its own view
+/// Converting, ripping and looking into files, each with its own view
 struct ContentView: View {
     @Bindable var model: QueueModel
 
@@ -10,6 +10,7 @@ struct ContentView: View {
             switch model.tab {
             case .convert: QueueView(model: model)
             case .rip: DiscView(model: model, disc: model.disc)
+            case .info: InfoView(info: model.info)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -24,9 +25,10 @@ struct ContentView: View {
                 Picker("View", selection: $model.tab) {
                     Image(systemName: "film.stack").accessibilityLabel("Convert").tag(QueueModel.Tab.convert)
                     Image(systemName: "opticaldisc").accessibilityLabel("Rip").tag(QueueModel.Tab.rip)
+                    Image(systemName: "info.circle").accessibilityLabel("Info").tag(QueueModel.Tab.info)
                 }
                 .pickerStyle(.segmented)
-                .help("Convert files (⌘1) or rip a disc (⌘2)")
+                .help("Convert files (⌘1), rip a disc (⌘2) or look into files and compare them (⌘3)")
             }
         }
         .modifier(HiddenTitle())
@@ -41,14 +43,15 @@ private struct HiddenTitle: ViewModifier {
     }
 }
 
-/// What is going on in the other view. A click opens it.
+/// What is going on in the other views. A click opens them.
 struct OtherWork: View {
     let model: QueueModel
 
     var body: some View {
-        if model.tab == .rip, let item = model.items.first(where: \.isWorking) {
+        if model.tab != .convert, let item = model.items.first(where: \.isWorking) {
             row(item.state == .running ? "Converting" : "Checking", item.name, item.progress) { model.selection = item.id; model.tab = .convert }
-        } else if model.tab == .convert, model.disc.isRipping, let progress = model.disc.progress {
+        }
+        if model.tab != .rip, model.disc.isRipping, let progress = model.disc.progress {
             row("Ripping", model.disc.rippingName ?? "", progress) { model.tab = .rip }
         }
     }
@@ -84,8 +87,13 @@ struct QueueView: View {
                         .contextMenu {
                             if case .done(let result) = item.state {
                                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([result.file]) }
+                                if !item.isOriginalRemoved { Button("Compare with the Original") { model.showInfo([item.url, result.file]) } }
                             }
-                            if let file = item.existing { Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file]) } }
+                            if let file = item.existing {
+                                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+                                Button("Compare with the Original") { model.showInfo([item.url, file]) }
+                            }
+                            if !item.isOriginalRemoved { Button("Show Info") { model.showInfo([item.url]) } }
                             Button("Remove from Queue") { model.remove(item) }.disabled(item.isWorking)
                         }
                 }

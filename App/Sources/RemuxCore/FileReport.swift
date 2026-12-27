@@ -1,0 +1,352 @@
+import Foundation
+
+/// Everything worth knowing about a video file, for the Info view
+public struct FileReport: Sendable {
+    public struct Row: Sendable, Equatable {
+        public let label: String, value: String
+        init(_ label: String, _ value: String) { self.label = label; self.value = value }
+    }
+    struct Track: Sendable { let language: String, format: String, channels: Int, isSigns: Bool, rows: [Row] }
+
+    public let url: URL
+    public let duration: Double
+    let general: [Row], video: [Row], tags: [Row], chapters: [Row]
+    let audio: [Track], subtitles: [Track]
+    let dolby: Dolby?
+    let width: Int, height: Int
+    /// Read after the rest, because it takes a moment
+    public var details: Details?
+    /// Only on request, because all of the file is read
+    public var measured: Measured?
+
+    struct Dolby: Sendable { let profile: Int, compatibility: Int, level: Int, hasPicture: Bool, hasSecondLayer: Bool, hasData: Bool, isHEVC: Bool }
+    /// The tools only know Dolby Vision in HEVC. AV1 has it as well.
+    public var canReadDolby: Bool { dolby?.isHEVC == true && dolby?.hasData == true && duration > 0 }
+
+    // MARK: Reading
+
+    public static func read(_ url: URL) async throws -> FileReport {
+        guard FileManager.default.isReadableFile(atPath: url.path) else { throw RemuxError("The file does not exist or may not be read: \(url.path)") }
+        let tool = try Tools.locate("ffprobe")
+        async let all = ProcessRunner.output(tool, ["-v", "error", "-show_streams", "-show_format", "-show_chapters", "-of", "json", url.path])
+        // Brightness and HDR10+ are stored in the picture
+        async let first = try? ProcessRunner.output(tool, ["-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1", "-show_frames", "-of", "json", url.path])
+        let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? nil
+        return try await parse(Data(all.utf8), frame: Data((first ?? "").utf8), bytes: bytes, url: url)
+    }
+
+    private struct Probe: Decodable {
+        struct Stream: Decodable {
+            var codec_type: String?, codec_name: String?, codec_tag_string: String?, profile: String?, pix_fmt: String?, bit_rate: String?, duration: String?, avg_frame_rate: String?, r_frame_rate: String?
+            var color_transfer: String?, color_primaries: String?, color_range: String?, field_order: String?, sample_rate: String?, bits_per_raw_sample: String?, nb_frames: String?, channel_layout: String?
+            var width: Int?, height: Int?, level: Int?, channels: Int?, bits_per_sample: Int?
+            var tags: [String: String]?, disposition: [String: Int]?, side_data_list: [SideData]?
+        }
+        struct SideData: Decodable {
+            var side_data_type: String?, dv_profile: Int?, dv_level: Int?, dv_bl_signal_compatibility_id: Int?, rpu_present_flag: Int?, el_present_flag: Int?, bl_present_flag: Int?
+            var min_luminance: String?, max_luminance: String?, max_content: Int?, max_average: Int?
+        }
+        struct Format: Decodable { var format_name: String?, duration: String?, tags: [String: String]? }
+        struct Chapter: Decodable { var start_time: String?, tags: [String: String]? }
+        struct Frame: Decodable { var side_data_list: [SideData]? }
+        var streams: [Stream]?, format: Format?, chapters: [Chapter]?, frames: [Frame]?
+    }
+
+    static func parse(_ data: Data, frame: Data = Data(), bytes: Int64?, url: URL) throws -> FileReport {
+        let probe = try JSONDecoder().decode(Probe.self, from: data), streams = probe.streams ?? []
+        let isPicture = { (s: Probe.Stream) in s.disposition?["attached_pic"] == 1 }
+        guard let v = streams.first(where: { $0.codec_type == "video" && !isPicture($0) }) else { throw RemuxError("No video track found.") }
+        let length = Double(probe.format?.duration ?? "") ?? 0
+        let inPicture = (try? JSONDecoder().decode(Probe.self, from: frame))?.frames?.first?.side_data_list ?? []
+        let sideData = inPicture + (v.side_data_list ?? [])
+
+        func lines(_ rows: [(String, String?)]) -> [Row] { rows.compactMap { label, value in value.flatMap { $0.isEmpty ? nil : Row(label, $0) } } }
+        /// MakeMKV and mkvmerge write statistics, in some versions with a language after the name
+        func statistic(_ s: Probe.Stream, _ name: String) -> String? {
+            func tag(_ name: String) -> String? { s.tags?.first { $0.key == name || $0.key.hasPrefix(name + "-") }?.value }
+            // Cutting a file can leave the numbers of the whole one. Subtitles end earlier than the video.
+            let lengths = MediaInfo.lengths(s.tags)
+            guard !lengths.isEmpty, lengths.allSatisfy({ s.codec_type == "subtitle" ? $0 <= length + 5 : abs($0 - length) < max(5, length * 0.02) }) else { return nil }
+            return tag(name)
+        }
+        func size(_ s: Probe.Stream) -> Int64? {
+            if let bytes = statistic(s, "NUMBER_OF_BYTES").flatMap({ Int64($0) }), bytes > 0 { return bytes }
+            guard let rate = s.bit_rate.flatMap({ Double($0) }), rate > 0, length > 0 else { return nil }
+            return Int64(rate / 8 * (s.duration.flatMap { Double($0) } ?? length))
+        }
+        func rate(_ bytes: Int64?) -> String? { bytes.flatMap { length > 0 ? Self.rate(Double($0) * 8 / length) : nil } }
+        func language(_ s: Probe.Stream) -> String { MediaInfo.languageName(s.tags?["language"] ?? "") }
+        func isOn(_ s: Probe.Stream, _ name: String) -> Bool { s.disposition?[name] == 1 }
+
+        let tags = Dictionary((probe.format?.tags ?? [:]).map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { a, _ in a })
+        let container = probe.format?.format_name ?? ""
+        let general = lines([
+            ("Container", container.contains("matroska") ? "Matroska (MKV)" : container.contains("mp4") ? "MP4" : container == "mpegts" ? "Blu-ray stream (M2TS)" : container),
+            ("Size", bytes.map(Self.size)), ("Length", length > 0 ? formatDuration(length) : nil), ("Bit rate", rate(bytes)),
+            ("Title", tags["title"]), ("Written by", tags["encoder"]), ("Created", tags["creation_time"].map { String($0.prefix(16)).replacingOccurrences(of: "T", with: " ") + " UTC" }),
+            ("Cover picture", streams.contains(where: isPicture) ? "Yes" : nil),
+        ])
+
+        let codec = v.codec_name ?? "", width = v.width ?? 0, height = v.height ?? 0
+        let level = v.level.flatMap { $0 > 0 ? String(format: "%.1f", Double($0) / (codec == "hevc" ? 30 : 10)) : nil }
+        // The average is slightly off in short files
+        let average = Self.fraction(v.avg_frame_rate) ?? 0, exact = Self.fraction(v.r_frame_rate) ?? 0
+        let frames = abs(average - exact) < exact * 0.005 ? exact : average
+        let dolby = sideData.first { $0.dv_profile != nil }.map {
+            Dolby(
+                profile: $0.dv_profile ?? 0, compatibility: $0.dv_bl_signal_compatibility_id ?? 0, level: $0.dv_level ?? 0, hasPicture: $0.bl_present_flag == 1, hasSecondLayer: $0.el_present_flag == 1,
+                hasData: $0.rpu_present_flag == 1, isHEVC: codec == "hevc")
+        }
+        let isPlus = sideData.contains { $0.side_data_type?.contains("2094-40") == true }
+        let hdr = dolby?.profile == 5 ? "None without Dolby Vision" : v.color_transfer == "smpte2084" ? (isPlus ? "HDR10+" : "HDR10") : v.color_transfer == "arib-std-b67" ? "HLG" : "SDR"
+        let mastering = sideData.first { $0.max_luminance != nil }, light = sideData.first { $0.max_content != nil }
+        let videoBytes = size(v)
+        let video = lines([
+            ("Format", [["hevc": "HEVC (H.265)", "h264": "H.264", "vc1": "VC-1", "av1": "AV1", "mpeg2video": "MPEG-2"][codec] ?? codec.uppercased(), v.profile ?? "", ["hevc", "h264"].contains(codec) ? level.map { "level \($0)" } ?? "" : ""].filter { !$0.isEmpty }.joined(separator: ", ")),
+            ("Codec tag", v.codec_tag_string.flatMap { $0.hasPrefix("[") ? nil : $0 }),
+            ("Resolution", width > 0 ? "\(width) × \(height)" : nil),
+            ("Frame rate", frames > 0 ? String(format: "%.3f per second", frames) : nil),
+            ("Interlaced", ["tt", "bb", "tb", "bt"].contains(v.field_order ?? "") ? "Yes" : nil),
+            ("Frames", (v.nb_frames ?? statistic(v, "NUMBER_OF_FRAMES")).flatMap { Int($0) }.map(Self.number)),
+            ("Colors", v.pix_fmt.map(Self.colors)), ("HDR", hdr),
+            ("Color space", v.color_primaries.map { ["bt2020": "BT.2020", "bt709": "BT.709", "smpte432": "P3"][$0] ?? $0 }),
+            ("Mastered on", mastering.flatMap { m in
+                guard let low = Self.fraction(m.min_luminance), let high = Self.fraction(m.max_luminance) else { return nil }
+                return "\(low.formatted(.number.precision(.fractionLength(0...4)).locale(Self.locale))) to \(Self.number(Int(high))) nits"
+            }),
+            ("Brightest pixel (MaxCLL)", light?.max_content.map { $0 > 0 ? "\(Self.number($0)) nits" : "Not given" }), ("Brightest frame (MaxFALL)", light?.max_average.map { $0 > 0 ? "\(Self.number($0)) nits" : "Not given" }),
+            ("Bit rate", rate(videoBytes)), ("Size", videoBytes.map(Self.size)),
+        ])
+
+        let audio = streams.filter { $0.codec_type == "audio" }.enumerated().map { i, s in
+            let format = Self.audioFormat(s.codec_name ?? "", s.profile ?? ""), depth = s.bits_per_raw_sample.flatMap { Int($0) } ?? s.bits_per_sample ?? 0, bytes = size(s)
+            return Track(
+                language: language(s), format: format, channels: s.channels ?? 0, isSigns: isOn(s, "comment"),
+                rows: lines([
+                    ("Track", "\(i + 1)"), ("Name", s.tags?["title"] ?? s.tags?["name"]), ("Language", language(s)), ("Format", format), ("Channels", s.channels.map(AudioTrack.layoutName)),
+                    ("Sample rate", s.sample_rate.flatMap { Double($0) }.map { "\(($0 / 1000).formatted(.number.precision(.fractionLength(0...1)).locale(Self.locale))) kHz" }), ("Bit depth", depth > 0 ? "\(depth) bit" : nil),
+                    ("Bit rate", rate(bytes)), ("Size", bytes.map(Self.size)), ("Default", isOn(s, "default") ? "Yes" : "No"), ("Commentary", isOn(s, "comment") ? "Yes" : nil),
+                ]))
+        }
+        let words = streams.filter { $0.codec_type == "subtitle" }
+        let sizes = words.map { Int(statistic($0, "NUMBER_OF_BYTES") ?? "") ?? 0 }
+        let subtitles = words.enumerated().map { i, s in
+            let title = s.tags?["title"] ?? s.tags?["name"] ?? "", codec = s.codec_name ?? ""
+            let largest = words.indices.filter { words[$0].codec_name == s.codec_name && language(words[$0]) == language(s) }.map { sizes[$0] }.max() ?? 0
+            // The same rule as for converting, see `MediaInfo`
+            let isSigns = isOn(s, "forced") || ["sign", "song", "forced"].contains { title.localizedCaseInsensitiveContains($0) } || (sizes[i] > 0 && sizes[i] * 3 < largest)
+            return Track(
+                language: language(s), format: codec, channels: 0, isSigns: isSigns,
+                rows: lines([
+                    ("Track", "\(i + 1)"), ("Name", title), ("Language", language(s)), ("Kind", isSigns ? "Signs & Songs" : "Full"),
+                    ("Format", ["hdmv_pgs_subtitle": "Pictures (PGS)", "dvd_subtitle": "Pictures (DVD)", "subrip": "Text (SRT)", "mov_text": "Text (MP4)", "ass": "Text (ASS)"][codec] ?? codec),
+                    ("Size", size(s).map(Self.size)), ("Default", isOn(s, "default") ? "Yes" : "No"), ("Forced", isOn(s, "forced") ? "Yes" : "No"),
+                ]))
+        }
+        let chapters = (probe.chapters ?? []).enumerated().map { i, c in
+            Row("Chapter \(i + 1)", formatDuration(Double(c.start_time ?? "") ?? 0) + (c.tags?["title"].map { " · \($0)" } ?? ""))
+        }
+        return FileReport(
+            url: url, duration: length, general: general, video: video, tags: Self.details(tags), chapters: chapters, audio: audio, subtitles: subtitles, dolby: dolby, width: width, height: height)
+    }
+
+    private static func details(_ tags: [String: String]) -> [Row] {
+        var tags = tags
+        for key in ["title", "encoder", "creation_time", "major_brand", "minor_version", "compatible_brands"] { tags[key] = nil }
+        if tags["synopsis"] == tags["description"] { tags["synopsis"] = nil }
+        let names = [
+            ("media_type", "Type"), ("show", "Series"), ("season_number", "Season"), ("episode_sort", "Episode"), ("episode_id", "Episode ID"), ("date", "Date"), ("genre", "Genre"), ("network", "Network"),
+            ("hd_video", "HD/4K flag"), ("description", "Description"), ("synopsis", "Long description"), ("comment", "Comment"),
+        ]
+        let values = ["media_type": ["9": "Movie", "10": "TV show"], "hd_video": ["0": "SD", "1": "720p", "2": "1080p", "3": "4K"]]
+        let known = names.compactMap { key, name in tags.removeValue(forKey: key).map { Row(name, values[key]?[$0] ?? $0) } }
+        return (known + tags.sorted { $0.key < $1.key }.map { Row($0.key, $0.value) }).filter { !$0.value.isEmpty }
+    }
+
+    // MARK: Words
+
+    /// Always like the rest of the app, which is in English
+    static let locale = Locale(identifier: "en_US")
+    static func number(_ n: Int) -> String { n.formatted(.number.locale(locale)) }
+    static func size(_ bytes: Int64) -> String {
+        bytes >= 1_000_000_000 ? String(format: "%.2f GB", Double(bytes) / 1e9) : bytes >= 1_000_000 ? String(format: "%.1f MB", Double(bytes) / 1e6) : bytes >= 1000 ? "\(bytes / 1000) KB" : "\(bytes) bytes"
+    }
+    static func rate(_ bits: Double) -> String { bits >= 1e6 ? String(format: "%.1f Mbit/s", bits / 1e6) : "\(Int((bits / 1000).rounded())) kbit/s" }
+    private static func fraction(_ text: String?) -> Double? {
+        let parts = (text ?? "").split(separator: "/").compactMap { Double($0) }
+        return parts.count == 2 && parts[1] > 0 ? parts[0] / parts[1] : nil
+    }
+    private static func colors(_ format: String) -> String {
+        let depth = format.contains("p10") ? 10 : format.contains("p12") ? 12 : 8
+        return "\(depth) bit, " + (format.contains("444") ? "4:4:4" : format.contains("422") ? "4:2:2" : "4:2:0")
+    }
+    static func audioFormat(_ codec: String, _ profile: String) -> String {
+        let name = ["truehd": "Dolby TrueHD", "eac3": "Dolby Digital Plus (E-AC-3)", "ac3": "Dolby Digital (AC-3)", "alac": "ALAC (lossless)", "flac": "FLAC (lossless)", "aac": "AAC", "opus": "Opus", "mp3": "MP3"][codec]
+            ?? (codec == "dts" ? (profile.isEmpty ? "DTS" : profile) : codec.hasPrefix("pcm_") ? "PCM (lossless)" : codec.uppercased())
+        return name + (profile.contains("Atmos") ? " with Atmos" : "")
+    }
+
+    // MARK: Dolby Vision
+
+    public struct Details: Sendable, Equatable {
+        var layer: DolbyLayer?, version: String?
+        /// Top, bottom, left and right. Empty when the samples differ.
+        var bars: [Int]?
+
+        init(_ samples: [String]) {
+            let layers = samples.map(DolbyLayer.parse)
+            layer = layers.contains(.fel) ? .fel : layers.contains(.mel) ? .mel : nil
+            func values(_ name: String) -> [String] {
+                samples.compactMap { $0.split(whereSeparator: \.isNewline).first { $0.contains(name) }.map { $0.split(separator: ":", maxSplits: 1).last?.trimmingCharacters(in: .whitespaces) ?? "" } }
+            }
+            version = values("DM version").first.flatMap { text in text.range(of: #"CM v[\d.]+"#, options: .regularExpression).map { String(text[$0].dropFirst(3)) } }
+            let found = Set(values("L5 offsets"))
+            if let one = found.first {
+                let numbers = one.split(separator: ",").compactMap { $0.split(separator: "=").last.flatMap { Int($0) } }
+                bars = found.count == 1 && numbers.count == 4 ? numbers : []
+            }
+        }
+    }
+
+    /// Looks at one second in five places
+    public func readDetails() async throws -> Details {
+        try await Details(withThrowingTaskGroup(of: String.self) { group in
+            for place in DolbyVisionMP4.places { group.addTask { try await DolbyVisionMP4.summary(of: url, at: duration * place) } }
+            return try await group.reduce(into: []) { $0.append($1) }
+        })
+    }
+
+    public struct Measured: Sendable, Equatable {
+        /// Bytes
+        public internal(set) var all: Int64 = 0, second: Int64 = 0, data: Int64 = 0, picture: Int64 = 0
+        /// Bits in the biggest second
+        var peak: Int64 = 0
+    }
+
+    /// Counts how much of the video belongs to each layer. All of it is read: 20 GB took 18 seconds from the internal disk.
+    public func measure(_ progress: @escaping @Sendable (Double) -> Void) async throws -> Measured {
+        // The same video four times: everything, the second layer (type 63), and the Dolby data (type 62) with the filler that Remuse writes next to it (type 38), and the rest. framecrc lists the size of each frame.
+        let one = ["-map", "0:v:0"], count = Counter(length: duration, progress)
+        try await ProcessRunner.run(
+            Tools.locate("ffmpeg"),
+            ["-nostdin", "-hide_banner", "-loglevel", "error", "-i", url.path] + one + one + one + one + ["-c", "copy", "-bsf:v:1", "filter_units=pass_types=63", "-bsf:v:2", "filter_units=pass_types=62|38", "-bsf:v:3", "filter_units=remove_types=62|63|38", "-f", "framecrc", "-"]
+        ) { count.add($0) }
+        guard count.result.all > 0 else { throw RemuxError("The video could not be read.") }
+        return count.result
+    }
+
+    /// Only used by the one thread that reads the output
+    final class Counter: @unchecked Sendable {
+        private var found = Measured(), seconds: [Int: Int64] = [:], unit = 0.0, percent = -1
+        private let length: Double, progress: @Sendable (Double) -> Void
+        init(length: Double, _ progress: @escaping @Sendable (Double) -> Void) { self.length = length; self.progress = progress }
+
+        var result: Measured {
+            var r = found
+            r.peak = (seconds.values.max() ?? 0) * 8
+            return r
+        }
+        /// "0,  1001,  2002,  42,  123456, 0x…" is stream, time in the file, time shown, length and size
+        func add(_ line: String) {
+            if line.hasPrefix("#tb 0:") { unit = FileReport.fraction(line.dropFirst(6).trimmingCharacters(in: .whitespaces)) ?? 0 }
+            let parts = line.split(separator: ",", maxSplits: 5).map { $0.trimmingCharacters(in: .whitespaces) }
+            guard !line.hasPrefix("#"), parts.count >= 5, let size = Int64(parts[4]) else { return }
+            switch parts[0] {
+            case "1": found.second += size
+            case "2": found.data += size
+            case "3": found.picture += size
+            default:
+                found.all += size
+                let time = (Double(parts[1]) ?? 0) * unit
+                seconds[Int(time.rounded(.down)), default: 0] += size
+                let now = length > 0 ? min(100, max(0, Int(time / length * 100))) : 0
+                if now > percent { percent = now; progress(Double(now) / 100) }
+            }
+        }
+    }
+
+    private var dolbyRows: [Row] {
+        guard let dolby else { return [] }
+        let fits = [1: "HDR10", 2: "SDR", 4: "HLG", 6: "HDR10"][dolby.compatibility]
+        let kind = dolby.profile == 7 ? "7 (disc)" : dolby.profile == 5 ? "5 (streaming)" : "\(dolby.profile).\(dolby.compatibility)" + (fits.map { " (on top of \($0))" } ?? "")
+        let parts = [dolby.hasPicture ? "Picture" : "", dolby.hasSecondLayer ? "second layer" : "", dolby.hasData ? "Dolby data" : ""].filter { !$0.isEmpty }
+        var rows = [Row("Profile", kind), Row("Level", "\(dolby.level)"), Row("Contains", parts.joined(separator: " + "))]
+        if !dolby.hasSecondLayer { rows.append(Row("Second layer", "None")) }
+        else if let layer = details?.layer { rows.append(Row("Second layer", layer == .mel ? "MEL (no picture detail)" : "FEL (can have extra picture detail)")) }
+        if let measured {
+            if dolby.hasSecondLayer || measured.second > 0 { rows.append(Row("Size of the second layer", Self.size(measured.second))) }
+            rows += [Row("Size of the Dolby data", Self.size(measured.data)), Row("Size of the picture", Self.size(measured.picture)), Row("Highest bit rate", Self.rate(Double(measured.peak)) + " in one second")]
+        }
+        if let version = details?.version { rows.append(Row("Metadata version", version)) }
+        if let bars = details?.bars {
+            let w = width - (bars.count == 4 ? bars[2] + bars[3] : 0), h = height - (bars.count == 4 ? bars[0] + bars[1] : 0)
+            rows.append(Row("Without black bars", bars.isEmpty ? "Changes during the video" : h > 0 ? "\(w) × \(h) (\(String(format: "%.2f", Double(w) / Double(h))):1)" : "Unknown"))
+        }
+        return rows
+    }
+
+    // MARK: Side by side
+
+    public struct Line: Sendable, Equatable, Identifiable {
+        public let label: String, left: String?, right: String?
+        public let isDifferent: Bool
+        public var id: String { label }
+    }
+    public struct Section: Sendable, Equatable, Identifiable {
+        public let title: String, lines: [Line]
+        /// A track that only one of two files has. It counts as one difference.
+        var isMissing = false
+        /// Without the lines that are the same. What a missing track is stays visible.
+        public var onlyDifferences: Section? {
+            let found = isMissing ? lines : lines.filter(\.isDifferent)
+            return found.isEmpty ? nil : Section(title: title, lines: found, isMissing: isMissing)
+        }
+        public var id: String { title }
+    }
+
+    /// One file, or two next to each other. Tracks are matched by what they contain, because their order can differ.
+    public static func sections(_ left: FileReport?, _ right: FileReport?) -> [Section] {
+        let isPair = left != nil && right != nil
+        func section(_ title: String, _ a: [Row]?, _ b: [Row]?, isMissing: Bool = false) -> Section? {
+            let a = a ?? [], b = b ?? []
+            guard !a.isEmpty || !b.isEmpty else { return nil }
+            func value(_ rows: [Row], _ label: String) -> String? { rows.first { $0.label == label }?.value }
+            // Rows that only one file has stay where they belong
+            var labels = a.map(\.label), place = 0
+            for row in b {
+                if let at = labels.firstIndex(of: row.label) { place = at + 1 } else { labels.insert(row.label, at: place); place += 1 }
+            }
+            return Section(title: title, lines: labels.map { label in
+                let l = value(a, label), r = value(b, label)
+                return Line(label: label, left: l, right: r, isDifferent: isPair && l != r && (!isMissing || label == "Track"))
+            }, isMissing: isMissing)
+        }
+        func tracks(_ title: String, _ a: [Track], _ b: [Track], _ rules: [(Track, Track) -> Bool]) -> [Section] {
+            let pairs = match(a, b, rules)
+            let missing = [Row("Track", "Not in this file")]
+            return pairs.enumerated().compactMap { n, pair in
+                section(pairs.count == 1 ? title : "\(title) \(n + 1)", pair.0?.rows ?? (left == nil ? nil : missing), pair.1?.rows ?? (right == nil ? nil : missing), isMissing: isPair && (pair.0 == nil || pair.1 == nil))
+            }
+        }
+        var all = [section("General", left?.general, right?.general), section("Video", left?.video, right?.video), section("Dolby Vision", left?.dolbyRows, right?.dolbyRows)].compactMap { $0 }
+        all += tracks("Audio", left?.audio ?? [], right?.audio ?? [], [
+            { $0.language == $1.language && $0.format == $1.format && $0.channels == $1.channels && $0.isSigns == $1.isSigns }, { $0.language == $1.language && $0.isSigns == $1.isSigns },
+        ])
+        // Full subtitles next to signs would look like a change of the text
+        all += tracks("Subtitles", left?.subtitles ?? [], right?.subtitles ?? [], [
+            { $0.language == $1.language && $0.isSigns == $1.isSigns && $0.format == $1.format }, { $0.language == $1.language && $0.isSigns == $1.isSigns },
+        ])
+        return all + [section("Details", left?.tags, right?.tags), section("Chapters", left?.chapters, right?.chapters)].compactMap { $0 }
+    }
+
+    /// The first rule is the strictest one
+    private static func match(_ a: [Track], _ b: [Track], _ rules: [(Track, Track) -> Bool]) -> [(Track?, Track?)] {
+        var partner: [Int: Int] = [:], free = Array(b.indices)
+        for rule in rules {
+            for i in a.indices where partner[i] == nil {
+                if let at = free.firstIndex(where: { rule(a[i], b[$0]) }) { partner[i] = free.remove(at: at) }
+            }
+        }
+        return a.indices.map { (a[$0], partner[$0].map { b[$0] }) } + free.map { (nil, b[$0]) }
+    }
+}

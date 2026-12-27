@@ -13,6 +13,7 @@ struct RemuxApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Add Files…") {
+                    if delegate.model.tab == .info { return delegate.model.info.choose() }
                     delegate.model.tab = .convert
                     delegate.model.chooseFiles()
                 }.keyboardShortcut("o")
@@ -20,6 +21,7 @@ struct RemuxApp: App {
             CommandGroup(before: .toolbar) {
                 Button("Convert") { delegate.model.tab = .convert }.keyboardShortcut("1")
                 Button("Rip") { delegate.model.tab = .rip }.keyboardShortcut("2")
+                Button("Info") { delegate.model.tab = .info }.keyboardShortcut("3")
                 Divider()
             }
         }

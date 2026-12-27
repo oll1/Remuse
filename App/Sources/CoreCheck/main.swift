@@ -710,6 +710,70 @@ do {
     check("profile 5 is skipped", closed.videoProblem?.contains("profile 5") == true && closed.videoNote == nil)
 }
 
+print("File info")
+do {
+    func tags(_ bytes: Int, _ more: String = "") -> String { #""tags":{"language":"eng","DURATION-eng":"00:01:40.0","NUMBER_OF_BYTES-eng":"\#(bytes)"\#(more)}"# }
+    func dolby(_ profile: Int, _ second: Int, _ fits: Int) -> String {
+        #""side_data_list":[{"side_data_type":"DOVI configuration record","dv_profile":\#(profile),"dv_level":6,"rpu_present_flag":1,"el_present_flag":\#(second),"bl_present_flag":1,"dv_bl_signal_compatibility_id":\#(fits)}]"#
+    }
+    func report(_ streams: [String], _ format: String, frame: String = "") throws -> FileReport {
+        let json = #"{"streams":[\#(streams.joined(separator: ","))],"chapters":[{"start_time":"0.0","tags":{"title":"One"}},{"start_time":"62.5"}],"format":{"duration":"100.0",\#(format)}}"#
+        return try FileReport.parse(Data(json.utf8), frame: Data(frame.utf8), bytes: 2_000_000_000, url: file("a.mkv"))
+    }
+    func value(_ s: [FileReport.Section], _ title: String, _ label: String, right: Bool = false) -> String? {
+        let line = s.first { $0.title == title }?.lines.first { $0.label == label }
+        return right ? line?.right : line?.left
+    }
+    let picture = #""codec_type":"video","codec_name":"hevc","profile":"Main 10","level":153,"width":3840,"height":2160,"pix_fmt":"yuv420p10le","color_transfer":"smpte2084","color_primaries":"bt2020","avg_frame_rate":"24000/1001","#
+    let light = #"{"frames":[{"side_data_list":[{"side_data_type":"Mastering display metadata","min_luminance":"1/10000","max_luminance":"10000000/10000"},{"side_data_type":"Content light level metadata","max_content":927,"max_average":514}]}]}"#
+    var disc = try report([
+        "{\(picture)\(dolby(7, 1, 6)),\(tags(1_250_000_000))}",
+        #"{"codec_type":"audio","codec_name":"truehd","profile":"Dolby TrueHD + Dolby Atmos","channels":8,"sample_rate":"48000","bits_per_raw_sample":"24",\#(tags(50_000_000))}"#,
+        #"{"codec_type":"audio","codec_name":"ac3","channels":6,"tags":{"language":"deu"}}"#,
+        #"{"codec_type":"subtitle","codec_name":"hdmv_pgs_subtitle",\#(tags(11_000_000))}"#, #"{"codec_type":"subtitle","codec_name":"hdmv_pgs_subtitle",\#(tags(30_000))}"#,
+    ], #""format_name":"matroska,webm","tags":{"title":"Disc","ENCODER":"x"}"#, frame: light)
+    var mp4 = try report([
+        "{\(picture)\(dolby(8, 0, 1)),\"codec_tag_string\":\"hvc1\"}",
+        #"{"codec_type":"audio","codec_name":"alac","channels":6,"bit_rate":"3000000","tags":{"language":"eng"}}"#, #"{"codec_type":"audio","codec_name":"ac3","channels":6,"tags":{"language":"deu"}}"#,
+        #"{"codec_type":"audio","codec_name":"truehd","profile":"Dolby TrueHD + Dolby Atmos","channels":8,"tags":{"language":"eng"}}"#,
+        #"{"codec_type":"subtitle","codec_name":"mov_text","disposition":{"forced":1},"tags":{"language":"eng"}}"#,
+    ], #""format_name":"mov,mp4,m4a","tags":{"title":"Two","media_type":"10","description":"D","synopsis":"D"}"#)
+    let one = FileReport.sections(disc, nil)
+    check("one file has no differences", !one.flatMap(\.lines).contains(where: \.isDifferent) && one.map(\.title) == ["General", "Video", "Dolby Vision", "Audio 1", "Audio 2", "Subtitles 1", "Subtitles 2", "Chapters"], "\(one.map(\.title))")
+    check("video", value(one, "Video", "Format") == "HEVC (H.265), Main 10, level 5.1" && value(one, "Video", "Bit rate") == "100.0 Mbit/s" && value(one, "Video", "Size") == "1.25 GB" && value(one, "Video", "Frame rate") == "23.976 per second", "\(one[1])")
+    check("brightness", value(one, "Video", "Mastered on") == "0.0001 to 1,000 nits" && value(one, "Video", "Brightest pixel (MaxCLL)") == "927 nits", "\(one[1])")
+    check("audio", value(one, "Audio 1", "Format") == "Dolby TrueHD with Atmos" && value(one, "Audio 1", "Channels") == "7.1" && value(one, "Audio 1", "Size") == "50.0 MB")
+    check("signs are recognized by their size", value(one, "Subtitles 1", "Kind") == "Full" && value(one, "Subtitles 2", "Kind") == "Signs & Songs")
+    check("chapters", value(one, "Chapters", "Chapter 1") == "0:00 · One" && value(one, "Chapters", "Chapter 2") == "1:03", "\(one.last!)")
+    let cut = try report(["{\(picture)" + tags(46_000_000_000).replacingOccurrences(of: "00:01:40.0", with: "02:04:00.0").replacingOccurrences(of: "}", with: #","DURATION":"00:01:40.0"}"#) + "}"], #""format_name":"matroska,webm""#)
+    check("numbers of the whole film are not used for a clip", value(FileReport.sections(cut, nil), "Video", "Size") == nil && value(FileReport.sections(cut, nil), "Video", "Resolution") != nil, "\(cut)")
+    // Counted from lines as ffmpeg writes them
+    let count = FileReport.Counter(length: 100) { _ in }
+    for line in ["#tb 0: 1/1000", "#codec_id 0: hevc", "0,  -83,  0,  41,  1000, 0x1", "1,  -83,  0,  41,  300, 0x1", "2, -83, 0, 41, 20, 0x1", "3, -83, 0, 41, 680, 0x1", "0,  42,  83,  41,  500, 0x1", "0,  1001,  1010,  41,  700, 0x1"] { count.add(line) }
+    let counted = count.result
+    check("layers are counted", counted.all == 2200 && counted.second == 300 && counted.data == 20 && counted.picture == 680 && counted.peak == 8000, "\(counted)")
+    let text = "  Profile: 7 (FEL)\n  DM version: 1 (CM v2.9)\n  L5 offsets: top=120, bottom=120, left=0, right=0\n"
+    disc.details = .init([text, text])
+    mp4.details = .init([text.replacingOccurrences(of: "7 (FEL)", with: "8"), text.replacingOccurrences(of: "120", with: "0")])
+    disc.measured = counted
+    let both = FileReport.sections(disc, mp4)
+    check("second layer", value(both, "Dolby Vision", "Second layer")?.hasPrefix("FEL") == true && value(both, "Dolby Vision", "Second layer", right: true) == "None" && value(both, "Dolby Vision", "Profile", right: true) == "8.1 (on top of HDR10)", "\(both[2])")
+    check("black bars", value(both, "Dolby Vision", "Without black bars") == "3840 × 1920 (2.00:1)" && value(both, "Dolby Vision", "Without black bars", right: true) == "Changes during the video", "\(both[2])")
+    check("tracks are matched by content", value(both, "Audio 1", "Track", right: true) == "3" && value(both, "Audio 2", "Track", right: true) == "2" && value(both, "Audio 3", "Track") == "Not in this file" && value(both, "Audio 3", "Format", right: true) == "ALAC (lossless)", "\(both)")
+    check("full subtitles are not compared with signs", value(both, "Subtitles 1", "Track", right: true) == "Not in this file" && value(both, "Subtitles 2", "Kind", right: true) == "Signs & Songs")
+    check("details", value(both, "Details", "Type", right: true) == "TV show" && value(both, "Details", "Long description", right: true) == nil && value(both, "General", "Title") == "Disc")
+    let missing = both.first { $0.title == "Audio 3" }
+    check("a missing track is one difference", missing?.lines.filter(\.isDifferent).map(\.label) == ["Track"] && missing?.onlyDifferences == missing, "\(both)")
+    check("only differences", both.first { $0.title == "Video" }?.onlyDifferences?.lines.contains { $0.label == "Resolution" } == false && FileReport.sections(mp4, mp4).allSatisfy { $0.onlyDifferences == nil })
+    let marked = both.first { $0.title == "Video" }?.lines.first { $0.label == "Resolution" }?.isDifferent
+    check("only differences are marked", marked == false && both[0].lines.first { $0.label == "Container" }?.isDifferent == true)
+    // Every row needs its own name, or values would be hidden
+    check("no name twice in a section", both.allSatisfy { Set($0.lines.map(\.label)).count == $0.lines.count })
+    let real = try await FileReport.read(source.url), same = FileReport.sections(real, real)
+    check("a real file", value(same, "Video", "Resolution") != nil && !same.flatMap(\.lines).contains(where: \.isDifferent) && !real.canReadDolby, "\(same)")
+    await fails("missing file", containing: "does not exist") { _ = try await FileReport.read(file("nothing.mkv")) }
+}
+
 print("Already converted")
 do {
     let base = file("existing"), season = base.appendingPathComponent("Show (2015)/Season 1")
