@@ -63,6 +63,46 @@ public enum EpisodeLengths {
         return Set(off.indices.filter { i in off[i].map { abs($0 - usual) > 3 } ?? false })
     }
 
+    /// Files whose length fits other episodes clearly better than the one in their name. Gives the episodes for each file, mostly none.
+    /// Names are usually right and any set of episodes can be there, so this is stricter than for the titles of a disc.
+    public static func others(_ files: [(number: Int, seconds: Double)], minutes: [Int: Int]) -> [[Int]] {
+        let known = minutes.filter { $0.value > 0 }
+        var result = files.map { _ in [Int]() }
+        // Tests and trailers say nothing
+        guard let shortest = known.values.min() else { return result }
+        let usable = files.indices.filter { files[$0].seconds / 60 > Double(shortest) * 0.6 }
+
+        // An MKV and its MP4 count once
+        var groups: [[Int]] = []
+        for i in usable.sorted(by: { (files[$0].number, files[$0].seconds) < (files[$1].number, files[$1].seconds) }) {
+            if let last = groups.last?[0], files[last].number == files[i].number, abs(files[last].seconds - files[i].seconds) < 30 { groups[groups.count - 1].append(i) }
+            else { groups.append([i]) }
+        }
+        let numbers = groups.map { files[$0[0]].number }, seconds = groups.map { files[$0[0]].seconds }
+        if groups.count > 1, Set(numbers).count == numbers.count, case .better(let new) = compare(seconds, numbers: numbers, minutes: minutes) {
+            for (group, pair) in zip(groups, zip(numbers, new)) where pair.0 != pair.1 { for i in group { result[i] = [pair.1] } }
+            return result
+        }
+
+        // Each file alone. From three on, the others show how exact TMDB is for this season.
+        let off = zip(numbers, seconds).compactMap { number, s in known[number].map { Double($0) - s / 60 } }
+        let usual = off.count >= 3 ? median(off) : 0.5
+        for (group, (number, s)) in zip(groups, zip(numbers, seconds)) {
+            func distance(_ m: Int) -> Double { abs(Double(m) - s / 60 - usual) }
+            // Without a length nothing can be said about an episode, but one that the season does not have is wrong
+            guard let now = known[number].map(distance) ?? (minutes[number] == nil ? .infinity : nil), now > 3 else { continue }
+            let better = known.filter { distance($0.value) <= 1.5 && now - distance($0.value) >= 2 }.keys.sorted()
+            // Too many are as good as none
+            if better.count <= 3 { for i in group { result[i] = better } }
+        }
+        return result
+    }
+
+    /// "episode 2" or "episodes 2 or 5"
+    public static func text(_ numbers: [Int]) -> String {
+        "The length fits episode\(numbers.count == 1 ? "" : "s") \(numbers.map(String.init).formatted(.list(type: .or).locale(FileReport.locale))) better"
+    }
+
     /// How far the worst title is from its episode in minutes, apart from rounding. Nil when a length is missing.
     private static func rounding(_ titles: [Double], _ numbers: [Int], _ minutes: [Int: Int]) -> Double? {
         var worst = 0.0

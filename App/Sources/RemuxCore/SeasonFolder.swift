@@ -35,7 +35,7 @@ public enum SeasonFolder {
         return missing
     }
 
-    private static var anySeason: Regex<(Substring, Substring)> { #/(?i)season[ ._]*(\d+)/# }
+    static var anySeason: Regex<(Substring, Substring)> { #/(?i)season[ ._]*(\d+)/# }
     private static func isSeason(_ name: String, _ number: Int) -> Bool {
         name.wholeMatch(of: anySeason).flatMap { Int($0.1) } == number
     }

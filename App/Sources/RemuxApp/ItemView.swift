@@ -228,6 +228,17 @@ struct ItemView: View {
         }
         number("Season", $item.settings.season)
         number("Episode", $item.settings.episode)
+        if item.hasWrongEpisode {
+            HStack {
+                Label {
+                    Text(EpisodeLengths.text(item.fittingEpisodes) + ".")
+                    Text("Compared with TMDB, which is not always right. Play the start to be sure." + (item.onlyUpdates ? " The file itself keeps its name." : "")).font(.caption).foregroundStyle(.secondary)
+                } icon: { Image(systemName: "lightbulb.fill").foregroundStyle(.orange) }
+                Spacer()
+                Button("Play") { NSWorkspace.shared.open(item.url) }
+                ForEach(item.fittingEpisodes, id: \.self) { n in Button("Use \(n)") { model.useEpisode(n, for: item) } }
+            }
+        }
         TextField("Episode title", text: $item.settings.episodeTitle, prompt: Text("optional"))
         details
         let below = model.itemsBelow(item).count

@@ -82,13 +82,18 @@ public struct JobSettings: Sendable, Equatable {
     /// "Show.Name.S01E02.1080p" or "Movie.Name.1999.UHD". Raw MakeMKV files ("Name_t00")
     /// use the title stored on the disc if there is one.
     public static func suggested(for info: MediaInfo) -> JobSettings {
-        var s = JobSettings()
+        var s = named(info.url, title: info.title)
         s.audioTrack = info.preferredAudio
         s.subtitles = info.preferredSubtitles
+        return s
+    }
 
-        var name = info.url.deletingPathExtension().lastPathComponent
+    /// Only the names. `title` is the one stored in the file.
+    static func named(_ url: URL, title: String = "") -> JobSettings {
+        var s = JobSettings()
+        var name = url.deletingPathExtension().lastPathComponent
         if let raw = name.firstMatch(of: #/[_ -]+t\d{2,}$/#) {
-            name = info.title.isEmpty ? String(name[..<raw.range.lowerBound]) : info.title
+            name = title.isEmpty ? String(name[..<raw.range.lowerBound]) : title
         }
         // Dots and underscores only stand for spaces when there are no real ones ("Mr. Robot")
         if !name.contains(" ") { name = name.replacingOccurrences(of: "[._]+", with: " ", options: .regularExpression) }

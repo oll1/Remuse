@@ -9,13 +9,18 @@ struct InfoView: View {
 
     var body: some View {
         Group {
-            if info.files.isEmpty {
+            if info.files.isEmpty, info.library.isOpen {
+                LibraryView(model: model, library: info.library)
+            } else if info.files.isEmpty {
                 ContentUnavailableView {
                     Label("Drop a video here", systemImage: "info.circle")
                 } description: {
-                    Text("Shows the video, Dolby Vision, audio, subtitles and details of a file. Drop two files to compare them, such as an MKV and its MP4.")
+                    Text("Shows the video, Dolby Vision, audio, subtitles and details of a file. Drop two files to compare them, such as an MKV and its MP4. Drop a folder to check all of its videos.")
                 } actions: {
-                    Button("Open Files…") { info.choose() }
+                    HStack {
+                        Button("Open Files…") { info.choose() }
+                        Button("Check a Folder…") { info.chooseFolder() }
+                    }
                 }
             } else {
                 VStack(spacing: 0) {
@@ -37,6 +42,13 @@ struct InfoView: View {
         .toolbar {
             ToolbarItem { Spacer() }
             ToolbarItemGroup {
+                if info.library.isOpen, !info.files.isEmpty {
+                    Button("Back to the List", systemImage: "list.bullet") { info.closeFiles() }.help("Back to the list of the folder")
+                }
+                if info.library.isOpen, info.files.isEmpty {
+                    Button("Copy List", systemImage: "doc.on.doc") { info.library.copyText() }.help("Copy the list as text, which can be pasted into a table").disabled(info.library.rows.isEmpty)
+                    Button("Check Again", systemImage: "arrow.clockwise") { info.library.read() }.help("Look for new and changed files").disabled(info.library.step != nil)
+                }
                 if !info.files.isEmpty {
                     Picker("Page", selection: $info.page) {
                         Text("Details").tag(InfoModel.Page.details)
@@ -50,6 +62,7 @@ struct InfoView: View {
                     Toggle("Only Differences", systemImage: "line.3.horizontal.decrease.circle", isOn: $info.onlyDifferences)
                         .help("Show only what is different")
                 }
+                Button("Check a Folder", systemImage: "folder.badge.questionmark") { info.chooseFolder() }.help("Check all videos of a folder")
                 Button("Open Files", systemImage: "plus") { info.choose() }.help("Open one file, or two to compare them")
             }
         }

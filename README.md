@@ -36,6 +36,8 @@ Drop in MKV files or a folder (subfolders are included), check the title and tra
   - "Picture" shows the same frame of both files, side by side or split, with zoom.
   - "Worth a look" lists what is missing or odd, such as subtitles, chapters or a wrong default track. Remuse can fix some of it.
   - The whole report can be copied as text.
+  - Drop a folder, such as a series on a network drive, to get a list of all videos with score, HDR type, sound and problems. It also shows missing episodes, and which copy is better when a film or episode is there twice.
+- **Wrong episode numbers:** when the length of a file fits another episode on TMDB clearly better, the queue and the list of a folder say so.
 - **Progress on the Dock icon:** an orange bar for ripping, a blue one for converting.
 - **Audio:** the best English track is chosen: lossless first, then the most channels. A rip only contains this one, unless you choose more languages.
 - **Touch Bar:** shows the queue, the progress and a Start/Stop button while the app is in front.

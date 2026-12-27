@@ -106,8 +106,7 @@ final class FakeServer: URLProtocol {
     override func startLoading() {
         Self.last = request
         let url = request.url!, bad = url.query?.contains("api_key=bad") == true
-        let body = bad ? "{}" : url.path.contains("/episode/") ? "{\"name\":\"Pilot\",\"overview\":\"It begins.\",\"air_date\":\"2015-01-07\"}"
-            : url.path.hasSuffix("/tv/7/season/1") ? "{\"episodes\":[{\"episode_number\":1,\"name\":\"Pilot\",\"overview\":\"It begins.\",\"air_date\":\"2015-01-07\",\"runtime\":54},{\"episode_number\":2,\"name\":null}]}"
+        let body = bad ? "{}" : url.path.hasSuffix("/tv/7/season/1") ? "{\"episodes\":[{\"episode_number\":1,\"name\":\"Pilot\",\"overview\":\"It begins.\",\"air_date\":\"2015-01-07\",\"runtime\":54},{\"episode_number\":2,\"name\":null}]}"
             : url.path.hasSuffix("/tv/7") ? "{\"genres\":[{\"name\":\"Animation\"},{\"name\":\"Drama\"}],\"networks\":[{\"name\":\"AT-X\"}]}"
             : url.path.hasSuffix("/movie/8") ? "{\"overview\":\"Film text\",\"release_date\":\"2022-11-11\",\"genres\":[{\"name\":\"Drama\"}]}"
             : url.path.hasSuffix("search/tv") ? "{\"results\":[{\"id\":7,\"name\":\"Show\",\"first_air_date\":\"2015-01-07\"}]}"
@@ -128,12 +127,10 @@ _ = try await TMDB(key: "abc", session: session).search("Show Name (2015)", kind
 check("year narrows the search", FakeServer.last?.url?.query?.contains("first_air_date_year=2015") == true && FakeServer.last?.url?.query?.contains("query=Show%20Name") == true && FakeServer.last?.url?.query?.contains("(") == false, FakeServer.last?.url?.query ?? "")
 let shows = try await TMDB(key: String(repeating: "t", count: 100), session: session).search("Show", kind: .tvShow)
 check("series result, token login", shows.first?.year == "2015" && FakeServer.last?.value(forHTTPHeaderField: "Authorization") != nil && FakeServer.last?.url?.query?.contains("api_key") == false)
-check("episode title", try await TMDB(key: "abc", session: session).episode(series: 7, season: 1, episode: 1).episodeTitle == "Pilot")
 let tmdb = TMDB(key: "abc", session: session)
-let episode = try await tmdb.episode(series: 7, season: 1, episode: 1), series = try await tmdb.series(7), film = try await tmdb.movie(8)
+let series = try await tmdb.series(7), film = try await tmdb.movie(8)
 let wholeSeason = try await tmdb.season(series: 7, season: 1)
 check("whole season", wholeSeason.count == 2 && wholeSeason[1]?.episodeTitle == "Pilot" && wholeSeason[1]?.description == "It begins." && wholeSeason[1]?.date == "2015-01-07" && wholeSeason[2]?.episodeTitle == "" && wholeSeason[1]?.minutes == 54 && wholeSeason[2]?.minutes == 0)
-check("episode details", episode.description == "It begins." && episode.date == "2015-01-07")
 check("series details", series.genre == "Animation" && series.network == "AT-X")
 check("movie details", film.description == "Film text" && film.date == "2022-11-11" && film.genre == "Drama" && film.network.isEmpty)
 func matchID(_ name: String, _ kind: MediaKind) async throws -> Int? { try await tmdb.match(name, kind: kind)?.id }
@@ -462,6 +459,23 @@ do {
         && EpisodeLengths.outliers([3219], numbers: [2], minutes: season) == [0])
 }
 
+// MARK: Files with the number of another episode
+do {
+    let season = [1: 54, 2: 61, 3: 57, 4: 49, 5: 65, 6: 52]
+    func o(_ files: [(Int, Double)], _ m: [Int: Int]) -> [[Int]] { EpisodeLengths.others(files.map { (number: $0.0, seconds: $0.1 * 60) }, minutes: m) }
+    check("file: right number", o([(1, 53.6)], season) == [[]] && o([(1, 53.6), (2, 60.1), (3, 56.6)], season) == [[], [], []])
+    check("file: wrong number", o([(4, 64.4)], season) == [[5]], "\(o([(4, 64.4)], season))")
+    check("file: two possible numbers", o([(5, 52.8)], season) == [[1, 6]], "\(o([(5, 52.8)], season))")
+    check("file: number beyond the season", o([(9, 48.6)], season) == [[4]], "\(o([(9, 48.6)], season))")
+    check("file: MKV and MP4 count once", o([(1, 60.4), (1, 60.41)], [1: 54, 2: 61]) == [[2], [2]], "\(o([(1, 60.4), (1, 60.41)], [1: 54, 2: 61]))")
+    check("file: the same episode twice", o([(1, 60.3), (2, 60.4), (3, 56.6), (4, 48.7)], season) == [[2], [], [], []], "\(o([(1, 60.3), (2, 60.4), (3, 56.6), (4, 48.7)], season))")
+    check("files: order", o([(1, 53.6), (2, 56.6), (3, 60.2)], season) == [[], [3], [2]], "\(o([(1, 53.6), (2, 56.6), (3, 60.2)], season))")
+    check("files: TMDB is off by 8 minutes", o([(1, 45.6), (2, 52.1), (3, 48.6)], season) == [[], [], []], "\(o([(1, 45.6), (2, 52.1), (3, 48.6)], season))")
+    check("files: tests and unknown lengths", o([(5, 1)], season) == [[]] && o([(2, 53)], [1: 54, 2: 0]) == [[]] && o([(1, 50)], [:]) == [[]] && o([], season).isEmpty)
+    check("files: all the same length", o([(1, 23.7), (7, 23.7)], Dictionary(uniqueKeysWithValues: (1...12).map { ($0, 24) })) == [[], []])
+    check("suggestion as text", EpisodeLengths.text([2]) == "The length fits episode 2 better" && EpisodeLengths.text([2, 5]) == "The length fits episodes 2 or 5 better")
+}
+
 // MARK: Installed programs
 print("Programs")
 do {
@@ -778,6 +792,54 @@ do {
     let discScore = disc.score(false), mp4Score = mp4.score(false)
     check("score of a disc", discScore.total == 100 && FileReport.Score.points(discScore.picture) == 60 && FileReport.Score.points(discScore.sound) == 30, "\(discScore)")
     check("the MP4 only loses the FEL layer and the subtitles", mp4Score.total == 92, "\(mp4Score)")
+    // A folder as a list
+    func video(_ path: String, _ minutes: Double = 50, height: Int = 2160, sound: String = "truehd", fails: Bool = false) throws -> Library.File {
+        var f = Library.File(URL(fileURLWithPath: "/lib/\(path)"))
+        let json = #"{"streams":[{"codec_type":"video","codec_name":"hevc","width":\#(height * 16 / 9),"height":\#(height),"color_transfer":"smpte2084"},{"codec_type":"audio","codec_name":"\#(sound)","channels":6,"tags":{"language":"eng"}}],"format":{"format_name":"matroska","duration":"\#(minutes * 60)"}}"#
+        if fails { f.error = "broken" } else { f.report = try FileReport.parse(Data(json.utf8), bytes: 5_000_000_000, url: f.url) }
+        return f
+    }
+    func names(_ rows: [Library.Row]) -> [String] { rows.map { $0.file == nil ? "? " + $0.name : $0.name } }
+    let list = try [
+        video("Show/Season 01/Show (2015) - S01E05.mkv"), video("Show/Season 01/Show (2015) - S01E01.mkv"), video("Show/Season 01/Show - S01E02.mkv"), video("Show/Season 01/Show - S01E02 - 1080p.mkv", height: 1080, sound: "aac"),
+        video("Show/Season 03/S03E01-E02.mkv"), video("Film (2020) - 2160p.mkv"), video("Film (2020).mkv"), video("Film (1990).mkv"), video("Film (2020) (test 60 s).mkv", 1),
+        video("Other/Season 2/S02E01.mkv", fails: true), video("Other/Season 2/S02E03.mkv"),
+    ]
+    let rows = Library.rows(list)
+    check("library: order and gaps", names(rows) == [
+        "Film (1990).mkv", "Film (2020) - 2160p.mkv", "Film (2020) (test 60 s).mkv", "Film (2020).mkv", "S02E01.mkv", "? Other - S02E02", "S02E03.mkv",
+        "Show (2015) - S01E01.mkv", "Show - S01E02 - 1080p.mkv", "Show - S01E02.mkv", "? Show (2015) - S01E03–E04", "Show (2015) - S01E05.mkv", "? Show (2015) - Season 02", "S03E01-E02.mkv",
+    ], names(rows).joined(separator: "\n"))
+    func row(_ name: String, _ rows: [Library.Row]) -> Library.Row { rows.first { $0.name == name }! }
+    check("library: copies", row("Film (2020).mkv", rows).copy == .equal && row("Film (1990).mkv", rows).copy == nil && row("Film (2020) (test 60 s).mkv", rows).copy == nil && row("Show - S01E02.mkv", rows).copy == .best
+        && row("Show - S01E02 - 1080p.mkv", rows).copy == .worse(best: row("Show - S01E02.mkv", rows).points) && row("Show - S01E02.mkv", rows).others.count == 1)
+    check("library: columns", row("Show - S01E02.mkv", rows).picture == "4K HDR10" && row("Show - S01E02.mkv", rows).sound == "TrueHD 5.1" && row("Show - S01E02.mkv", rows).apple == "No" && row("S02E01.mkv", rows).points == -1, "\(row("Show - S01E02.mkv", rows).picture) \(row("Show - S01E02.mkv", rows).sound)")
+    check("library: summary", Library.summary(rows) == "11 files · 50.00 GB · 3 missing episodes · 1 missing season · 4 files with copies · 10 worth a look · 1 can't be read", Library.summary(rows))
+    check("library: nothing is missing while reading", Library.rows(list, isComplete: false).allSatisfy { $0.missing == 0 && $0.copy == nil })
+    check("library: as text", Library.text(rows).split(separator: "\n").count == 15 && Library.text(rows).split(separator: "\n", omittingEmptySubsequences: false).dropLast().allSatisfy { $0.count { $0 == "\t" } == 6 })
+    func season(_ minutes: [Int], date: String = "2015-01-07") -> [Int: TMDB.Details] {
+        Dictionary(uniqueKeysWithValues: minutes.enumerated().map { n, m in
+            var d = TMDB.Details()
+            (d.minutes, d.episodeTitle, d.date) = (m, "Title \(n + 1)", n == 3 ? "2099-01-01" : n == 4 ? "" : date)
+            return (n + 1, d)
+        })
+    }
+    let show = try [video("House - S03E01.mkv", 64), video("House - S03E01.mp4", 64)], house = Library.series(show)[0]
+    let known = Library.rows(show, episodes: [house.season(3): season([54, 65, 58, 60, 50])], today: "2026-01-01")
+    check("library: missing on TMDB, not the ones still to come", names(known) == ["House - S03E01.mkv", "House - S03E01.mp4", "? House - S03E02–E03"], names(known).joined(separator: "\n"))
+    check("library: wrong episode", known.prefix(2).allSatisfy { $0.problems.first?.text == "The length fits episode 2 better" } && !known[0].problems[0].canBeFixed && known[1].problems[0].canBeFixed, "\(known[0].problems)")
+    check("library: one missing with its title", names(Library.rows([show[0]], episodes: [house.season(3): season([64, 58])], today: "2026-01-01")).last == "? House - S03E02 - Title 2")
+    check("library: series for TMDB", Library.series(list).map { "\($0.name) \($0.seasons)" } == ["Other [2]", "Show (2015) [1, 3]"], "\(Library.series(list))")
+    for (name, last) in [("A - S01E01E02.mkv", 2), ("A - S01E01-E03.mkv", 3), ("A - S01E01-02.mkv", 2), ("A - S01E01 - 1080p.mkv", 1), ("A - S01E01-1080p.mkv", 1), ("A - S01E01 - 24.mkv", 1)] {
+        check("library: \(name)", Library.File(URL(fileURLWithPath: "/x/\(name)")).lastEpisode == last, "\(Library.File(URL(fileURLWithPath: "/x/\(name)")).lastEpisode)")
+    }
+    let silent = file("silent.mkv")
+    try await ProcessRunner.run(Tools.locate("ffmpeg"), ["-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=24:duration=1", "-c:v", "libx264", silent.path]) { _ in }
+    let noSound = await Library.File.read(silent)
+    check("library: file without sound", noSound.error == nil && Library.rows([noSound])[0].sound == "None" && Library.rows([noSound])[0].notes.contains("No sound"), noSound.error ?? "")
+    let realFile = await Library.File.read(output), textFile = await Library.File.read(file("a.srt"))
+    check("library: real file", realFile.report != nil && realFile.error == nil && realFile.isCurrent && textFile.error != nil && !textFile.isCurrent, realFile.error ?? "")
+
     let verdict = FileReport.verdict(disc, mp4)
     check("verdict", ["The left file is better, with 100 to 92 points.", "The left file has the FEL layer and full English subtitles.", "Only the right file plays on Apple devices."].allSatisfy(verdict.contains) && FileReport.verdict(mp4, disc).contains("The right file is better"), verdict)
     check("the same file twice", FileReport.verdict(mp4, mp4) == "Practically equal, with 92 and 92 points.", FileReport.verdict(mp4, mp4))

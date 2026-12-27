@@ -44,6 +44,8 @@ final class InfoModel {
     enum Page { case details, picture }
     var page = Page.details
     let stills = StillModel()
+    /// A whole folder, shown while no single file is open
+    let library = LibraryModel()
 
     var sections: [FileReport.Section] {
         // While one file is read, nothing is marked as different
@@ -64,12 +66,19 @@ final class InfoModel {
 
     /// Replaces what is shown
     func show(_ urls: [URL]) {
-        while !files.isEmpty { close(files[0]) }
+        closeFiles()
         add(urls)
     }
+    /// Back to the list of the folder, if there is one
+    func closeFiles() { while !files.isEmpty { close(files[0]) } }
 
     /// The first file goes left. When there are two already, a new one replaces the right one.
     func add(_ urls: [URL]) {
+        let folders = urls.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+        if !folders.isEmpty {
+            closeFiles()
+            return library.open(folders)
+        }
         let new = urls.flatMap(VideoFiles.find).prefix(2)
         if new.count == 2 { while !files.isEmpty { close(files[0]) } } else if new.count == 1, files.count == 2 { close(files[1]) }
         forget()
@@ -92,6 +101,16 @@ final class InfoModel {
         panel.allowsMultipleSelection = true
         panel.allowedContentTypes = QueueModel.videoTypes
         panel.message = "Choose one file, or two to compare them"
+        if panel.runModal() == .OK { add(panel.urls) }
+    }
+
+    func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.message = "Choose a folder with videos, such as a series. All subfolders are checked."
+        panel.prompt = "Check"
         if panel.runModal() == .OK { add(panel.urls) }
     }
 

@@ -39,6 +39,21 @@ How to run, check and repair Remuse, and why it works the way it does. Features 
 - "Plays on Apple devices" is about Apple's own player. Apps such as Infuse play more. The rules were tested with `App/player-test.sh` on an Intel Mac with macOS 26 and an M4 Pro with macOS 27. Only AV1 and 10-bit H.264 differed: they play on the M4, but not on the Intel Mac. iPhone and Apple TV were not tested. It is not part of the score.
 - FEL or MEL and the black bars come from five samples of one second, not from the whole video.
 
+## Check a folder or a whole library
+
+1. Switch to the Info view and drop in a folder, or press "Check a Folder…". All subfolders are read, three files at a time. Nothing is changed.
+2. Click a column to sort. "Worth a Look", "Copies" and "Missing" at the top show only those files.
+3. Select a file for all of its points and the buttons. A double-click opens the full report, and the list button at the top leads back. "Compare Copies" opens both files side by side.
+4. "Fix in the Queue" opens an MP4 in the queue. After the update, press "Check Again": only new and changed files are read.
+
+- Series, season and episode come from the tags of MP4s, otherwise from the file names. A wrong tag puts a file in the wrong place, even when its name is right.
+- With a TMDB key, all episodes that were already broadcast count. Without one, or when the series is not clearly found, only gaps up to the highest number are missing.
+- An MKV and its MP4 also count as copies.
+
+## A file seems to have the wrong episode number
+
+The queue says "The length fits episode 2 better" when TMDB has a clearly better match. It is only a hint: press Play and watch the start. "Use 2" sets the number and gets the title, description and date of that episode. A finished MP4 is then updated with Start, but keeps its file name: rename it in Finder.
+
 ## Convert a series
 
 1. If the files are on a network drive, connect it in Finder first.
@@ -227,7 +242,10 @@ Check what is listed before deleting it.
 | No cast, director or age rating | Apple stores them in a special format that needs an extra tool |
 | Touch Bar only while the app is in front | macOS has no official way to show it over other apps |
 | The queue is not kept after quitting | Not needed |
-| One or two episodes of a season are looked up one by one, from three on the whole season in one request | Fewer requests. The answer is kept until the queue is cleared or the app quits, not on disk, because titles and descriptions are often added later |
+| TMDB is always asked for the whole season, also for a single episode | It is one request either way, and the lengths of the other episodes show whether the number is right. The answer is kept until the queue is cleared or the app quits, not on disk, because titles and descriptions are often added later |
+| A file with the number of another episode is only marked, also when it is a finished MP4 | A wrong number in a file name is rarer than on a disc, so the check is stricter: the length has to be more than 3 minutes off, and another episode has to fit within 1.5. With three or more files, it takes into account that TMDB can be off by the same amount for the whole season. Nothing is shown when more than three episodes would fit |
+| Missing episodes are only listed for seasons that are in the folder, and for seasons between them | Someone may only want to keep some of the seasons. Specials (season 0) and episodes that were not broadcast yet are never missing |
+| Copies are files with the same series and episode, or the same film and year | Up to 3 points apart they count as equal, like in the comparison. The app never deletes a copy |
 | Episode numbers from the lengths are only suggested | TMDB has whole minutes entered by volunteers, and a wrong number would end up in the file name. Titles that all fit to the minute decide. Otherwise the app compares the differences between episodes, so entries that are all off by the same amount still work. It says so when episodes are too similar |
 | Title suggestions from TMDB, not IMDb | TMDB offers a free API key |
 | `CoreCheck` instead of XCTest | XCTest needs the full Xcode |
@@ -246,4 +264,3 @@ Check what is listed before deleting it.
 - **German subtitles:** the text recognition is set to English (`recognitionLanguages` in `PgsToSrt`), so German picture subtitles can't be chosen, even when German audio is included. macOS also supports German (`de-DE`), so no extra software is needed. To do: pass the language of the track, allow German tracks in `isConvertible`, and check the corrections in `clean()`, which are made for English (such as "l" to "I"). Not tested yet how well it reads them.
 - **Keep the original when subtitles are doubtful:** "Remove the original after converting" only looks at video and audio. When the text recognition marks many uncertain lines, the MKV should be kept, because it is the only source for reading them again.
 - **Eject the disc after ripping:** an optional switch.
-- **Check a library:** choose a folder and get a list of problems, such as MP4s with VC-1, missing descriptions, broken chapters and missing episodes in a season.

@@ -41,6 +41,9 @@ final class QueueItem: Identifiable {
     var automaticSeries = ""
     /// Number of other episodes that got the series chosen here
     var sharedWith = 0
+    /// Episodes that fit the length clearly better than the chosen one
+    var fittingEpisodes: [Int] = []
+    var hasWrongEpisode: Bool { state == .ready && !fittingEpisodes.isEmpty }
     /// Number of other files that got the audio languages chosen here
     var audioSharedWith: Int?
     var lookUp: Task<Void, Never>?
@@ -164,6 +167,8 @@ final class QueueModel {
             if tools.makeMKV.works { self?.disc.makeMKVFound() }
         }
         watch()
+        watchLengths()
+        info.library.queue = self
     }
 
     // MARK: Files that were converted before
@@ -470,25 +475,60 @@ final class QueueModel {
         let name = "\(id)|\(season)"
         let search = seasons[name] ?? Task { try await TMDB(key: key).season(series: id, season: season) }
         seasons[name] = search
-        do { return try await search.value } catch { seasons[name] = nil; throw error }
+        do {
+            let found = try await search.value
+            if minutes[name] == nil { minutes[name] = found.mapValues(\.minutes) }
+            return found
+        } catch { seasons[name] = nil; throw error }
     }
 
-    /// One or two files ask for their own episode, more ask once for the whole season
+    /// The whole season, because the lengths of the other episodes show whether the number is right
     private func episodeDetails(_ id: Int, _ s: JobSettings, key: String) async throws -> TMDB.Details {
-        // Files that are still being read probably belong to the same season
-        let loaded = items.count {
-            $0.state == .reading || ($0.settings.kind == .tvShow && $0.settings.season == s.season && ($0.tmdbID == id || $0.settings.series == s.series))
-        }
-        guard loaded >= 3 || seasons["\(id)|\(s.season)"] != nil else {
-            return try await TMDB(key: key).episode(series: id, season: s.season, episode: s.episode)
-        }
         guard let details = try await seasonDetails(id, s.season, key: key)[s.episode] else {
             throw RemuxError("TMDB has no episode \(s.episode) in season \(s.season).")
         }
         return details
     }
 
-    private func match(_ name: String, _ kind: MediaKind, key: String) async throws -> TMDB.Match? {
+    // MARK: Files with the number of another episode
+
+    /// Lengths of the episodes, by series and season
+    private var minutes: [String: [Int: Int]] = [:]
+    private struct Length: Equatable { let id: QueueItem.ID, season: String, number: Int, seconds: Double }
+
+    /// Called again whenever a number or a length changes
+    private func watchLengths() {
+        let (files, minutes) = withObservationTracking {
+            let files = items.compactMap { item -> Length? in
+                guard item.settings.kind == .tvShow, item.settings.testSeconds == 0, let id = item.tmdbID, let info = item.info else { return nil }
+                return Length(id: item.id, season: "\(id)|\(item.settings.season)", number: item.settings.episode, seconds: info.duration)
+            }
+            return (files, self.minutes)
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.watchLengths() }
+        }
+        guard files != lengths || minutes != comparedWith else { return }
+        (lengths, comparedWith) = (files, minutes)
+        var found: [QueueItem.ID: [Int]] = [:]
+        for (season, all) in Dictionary(grouping: files, by: \.season) {
+            for (file, numbers) in zip(all, EpisodeLengths.others(all.map { ($0.number, $0.seconds) }, minutes: minutes[season] ?? [:])) { found[file.id] = numbers }
+        }
+        for item in items where item.fittingEpisodes != found[item.id] ?? [] { item.fittingEpisodes = found[item.id] ?? [] }
+    }
+    @ObservationIgnored private var lengths: [Length] = []
+    @ObservationIgnored private var comparedWith: [String: [Int: Int]] = [:]
+
+    /// Title, description and date belong to the old number, even when they were in the file
+    func useEpisode(_ number: Int, for item: QueueItem) {
+        item.dropFound()
+        var new = item.settings
+        (new.episode, new.episodeTitle, new.description, new.date) = (number, "", "", "")
+        item.settings = new
+        edited(item)
+        lookUp(item)
+    }
+
+    func match(_ name: String, _ kind: MediaKind, key: String) async throws -> TMDB.Match? {
         let id = "\(kind.rawValue)|\(name)|\(key)"
         let search = matches[id] ?? Task { try await TMDB(key: key).match(name, kind: kind) }
         matches[id] = search
@@ -512,8 +552,9 @@ final class QueueModel {
         let s = item.settings
         if item.onlyUpdates, item.tmdbID == nil {
             // Nothing is missing, or it could be a private video that only has the same name as a movie
-            let isComplete = ![s.description, s.date, s.genre].contains("") && (s.kind == .movie || !s.network.isEmpty)
-            if isComplete || (s.kind == .movie && s.year.isEmpty) { return }
+            // Episodes are always looked up, because their length shows whether the number is right
+            let isComplete = ![s.description, s.date, s.genre].contains("")
+            if s.kind == .movie, isComplete || s.year.isEmpty { return }
         }
         // Ignore the answer when something else was entered in the meantime
         func isCurrent() -> Bool {
@@ -555,6 +596,7 @@ final class QueueModel {
         toRead = []
         chosenSeries = [:]
         seasons = [:]
+        minutes = [:]
         for item in items where !item.isWorking {
             item.checkTask?.cancel()
             item.lookUp?.cancel()

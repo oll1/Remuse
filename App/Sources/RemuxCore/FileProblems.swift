@@ -37,6 +37,10 @@ extension FileReport {
     /// The same checks as in the queue. Other files can't be updated.
     public func readRepairs() async -> [String] {
         guard Metadata.isSupported(url), let info = try? await MediaInfo.read(url) else { return [] }
+        return await Self.repairs(of: info)
+    }
+    static func repairs(of info: MediaInfo) async -> [String] {
+        let url = info.url
         var all: [String] = []
         if await ChapterRepair.needed(for: url) != nil { all.append("The chapters have wrong times") }
         if !AudioNames.changes(for: info).isEmpty { all.append("Wrong names of audio tracks") }

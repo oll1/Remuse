@@ -47,14 +47,15 @@ public struct TMDB: Sendable {
         return year != nil && same.isEmpty && found.count == 1 ? found[0] : nil
     }
 
-    private static func simplified(_ s: String) -> String {
+    /// Only letters and numbers, to compare names
+    static func simplified(_ s: String) -> String {
         String(s.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil).filter { $0.isLetter || $0.isNumber })
     }
 
     /// Tags for the MP4. Empty where TMDB knows nothing.
     public struct Details: Sendable, Equatable {
         public var episodeTitle = "", description = "", date = "", genre = "", network = ""
-        /// Length of an episode, 0 when unknown. Only read for whole seasons.
+        /// Length of an episode, 0 when unknown
         public var minutes = 0
         public init() {}
     }
@@ -73,14 +74,6 @@ public struct TMDB: Sendable {
         let r: Reply = try await get("tv/\(id)", [:])
         var d = Details()
         d.genre = r.genres?.first?.name ?? ""; d.network = r.networks?.first?.name ?? ""
-        return d
-    }
-
-    public func episode(series: Int, season: Int, episode: Int) async throws -> Details {
-        struct Reply: Decodable { var name: String?, overview: String?, air_date: String? }
-        let r: Reply = try await get("tv/\(series)/season/\(season)/episode/\(episode)", [:])
-        var d = Details()
-        d.episodeTitle = r.name ?? ""; d.description = r.overview ?? ""; d.date = r.air_date ?? ""
         return d
     }
 

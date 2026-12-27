@@ -177,6 +177,7 @@ struct QueueRow: View {
                 Text(item.name).lineLimit(2)
                 switch item.state {
                 case .reading: status("Reading file…")
+                case .ready where item.hasWrongEpisode && item.existing == nil: status(EpisodeLengths.text(item.fittingEpisodes), .orange)
                 case .ready where item.onlyUpdates: status(item.hasUpdates ? "Will be updated" : item.isLookingUp ? "Looking for missing details…" : "Nothing to update")
                 case .updated: status("Updated", .green)
                 case .ready where item.existing != nil: status("Already converted")

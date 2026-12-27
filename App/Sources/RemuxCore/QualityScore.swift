@@ -113,6 +113,24 @@ extension FileReport {
         }
     }
 
+    // MARK: One line in a list
+
+    public var pictureText: String {
+        let size = score(false).picture[0].text
+        guard let dolby, dolby.hasData else { return "\(size) \(picture.hdr)" }
+        let kind = dolby.profile == 5 || dolby.profile == 7 ? "\(dolby.profile)" : "\(dolby.profile).\(dolby.compatibility)"
+        return "\(size) Dolby Vision \(kind)" + (dolby.hasSecondLayer ? details?.layer.map { " \($0.name)" } ?? "" : "")
+    }
+    public var soundText: String {
+        guard let best = bestAudio else { return "None" }
+        let name = best.format.replacingOccurrences(of: #" \((lossless|E-AC-3|AC-3)\)"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: "Dolby TrueHD", with: "TrueHD").replacingOccurrences(of: " with ", with: " ")
+        return "\(name) \(AudioTrack.layoutName(best.channels))" + (best.language == "English" ? "" : ", \(best.language)")
+    }
+    public var appleShort: String { switch apple { case .yes: "Yes"; case .partly: "Partly"; case .no: "No" } }
+    public var bytes: Int64 { picture.fileBytes ?? 0 }
+    public static func sizeText(_ bytes: Int64) -> String { size(bytes) }
+
     // MARK: Text
 
     func scoreRows(_ isDisc: Bool) -> [Row] {
