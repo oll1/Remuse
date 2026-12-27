@@ -45,6 +45,8 @@ final class QueueItem: Identifiable {
     var audioSharedWith: Int?
     var lookUp: Task<Void, Never>?
     var isLookingUp = false
+    /// Read when the file is shown
+    var dolbyLayer: DolbyLayer?
     /// Sizes of audio tracks, measured when the file is shown
     var audioSizes: [Int: AudioSize.Measured] = [:]
     /// Tracks with checked subtitles, which are used for converting
@@ -345,6 +347,11 @@ final class QueueModel {
         case .updated: item.state = .ready
         default: break
         }
+    }
+
+    func readDolbyLayer(of item: QueueItem) async {
+        guard let info = item.info, item.dolbyLayer == nil, !item.isWorking, let layer = try? await DolbyLayer.read(info) else { return }
+        item.dolbyLayer = layer
     }
 
     /// For the sizes next to the formats. Without them everything else still works, so errors are not shown.

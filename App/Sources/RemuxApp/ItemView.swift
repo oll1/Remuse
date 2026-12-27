@@ -25,7 +25,7 @@ struct ItemView: View {
         Form {
             Section {
                 LabeledContent("File", value: item.url.lastPathComponent)
-                LabeledContent("Video", value: info.summary)
+                LabeledContent("Video", value: info.summary.replacingOccurrences(of: "Dolby Vision profile 7", with: "Dolby Vision profile 7" + (item.dolbyLayer.map { " \($0.name)" } ?? "")))
                 if let problem = info.videoProblem, !item.onlyUpdates {
                     Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 }
@@ -33,6 +33,10 @@ struct ItemView: View {
                     Toggle(isOn: $item.settings.keepsDolbyVision) {
                         Text("Keep Dolby Vision")
                         Text("Converts it to profile 8.1 for Apple devices. The HDR10 picture stays bit-identical. The second picture layer of the disc is left out, so the original is always kept.")
+                    }
+                    .task(id: item.id) { await model.readDolbyLayer(of: item) }
+                    if let layer = item.dolbyLayer {
+                        Label(layer.note, systemImage: layer == .fel ? "exclamationmark.circle" : "checkmark.circle").foregroundStyle(.secondary)
                     }
                 }
                 if let note = info.videoNote, !item.onlyUpdates, !item.settings.keepsDolbyVision { Label(note, systemImage: "info.circle").foregroundStyle(.secondary) }

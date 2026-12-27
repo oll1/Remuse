@@ -702,6 +702,11 @@ do {
     check("HDR10 without a note", none.dolbyVision == nil && none.videoNote == nil && none.videoProblem == nil && none.summary.contains("HDR"))
     check("disc is saved as HDR10", [disc, odd, web].allSatisfy { $0.videoNote?.contains("HDR10") == true && $0.videoProblem == nil }, "\(disc.videoNote ?? "-")")
     check("profile 8.4 is HLG", phone.videoNote?.contains("HLG") == true && phone.summary.contains("profile 8.4"))
+    check("FEL and MEL", DolbyLayer.parse("Summary:\n  Frames: 34\n  Profile: 7 (FEL)\n") == .fel && DolbyLayer.parse("  Profile: 7 (MEL)\n") == .mel)
+    check("some frames with FEL count as FEL", DolbyLayer.parse("  Profile: 7 (FEL, MEL)") == .fel && DolbyLayer.parse("  Profile: 7 (MEL, FEL)") == .fel)
+    check("no second layer", DolbyLayer.parse("  Profile: 8\n") == nil && DolbyLayer.parse("") == nil)
+    let noLayer = try await DolbyLayer.read(web)
+    check("only discs are read", noLayer == nil)
     check("profile 5 is skipped", closed.videoProblem?.contains("profile 5") == true && closed.videoNote == nil)
 }
 

@@ -1,5 +1,45 @@
 import Foundation
 
+/// The second picture layer of a disc with Dolby Vision
+public enum DolbyLayer: Sendable, Equatable {
+    /// "Minimal enhancement layer": has no picture data
+    case mel
+    /// "Full enhancement layer": corrects the HDR10 picture
+    case fel
+
+    public var name: String { self == .mel ? "MEL" : "FEL" }
+    public var note: String {
+        self == .mel ? "MEL: the second layer of this disc has no picture detail, so the MP4 loses nothing."
+            : "FEL: the second layer of this disc can have extra picture detail, which is not in the MP4. Keep the MKV for the full quality."
+    }
+
+    /// Looks at one second in five places. Nil when the file has no such layer.
+    public static func read(_ info: MediaInfo) async throws -> DolbyLayer? {
+        guard info.canKeepDolbyVision, info.duration > 0 else { return nil }
+        let tool = try DolbyVisionMP4.tool(), fm = FileManager.default, work = fm.temporaryDirectory.appendingPathComponent("Remuse-\(UUID().uuidString)")
+        try fm.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: work) }
+        var found: DolbyLayer?
+        for place in [0.5, 0.25, 0.75, 0.05, 0.95] {
+            let video = work.appendingPathComponent("piece.hevc"), data = work.appendingPathComponent("piece.bin")
+            _ = try await ProcessRunner.output(
+                Tools.locate("ffmpeg"),
+                ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-ss", String(format: "%.3f", info.duration * place), "-t", "1", "-i", info.url.path, "-map", "0:v:0", "-c", "copy", "-bsf:v", "hevc_mp4toannexb", "-f", "hevc", video.path])
+            _ = try await ProcessRunner.output(tool, ["extract-rpu", video.path, "-o", data.path])
+            let layer = parse(try await ProcessRunner.output(tool, ["info", "-s", data.path]))
+            if layer == .fel { return .fel }
+            found = found ?? layer
+        }
+        return found
+    }
+
+    /// dovi_tool writes "Profile: 7 (MEL)", or "Profile: 7 (FEL, MEL)" when a video has both
+    static func parse(_ text: String) -> DolbyLayer? {
+        guard let line = text.split(whereSeparator: \.isNewline).first(where: { $0.contains("Profile: 7") }) else { return nil }
+        return line.contains("FEL") ? .fel : line.contains("MEL") ? .mel : nil
+    }
+}
+
 /// Turns the Dolby Vision data of a Blu-ray (profile 7) into profile 8.1, which Apple devices play.
 /// ffmpeg writes the MP4 from the original without the second picture layer, so all times stay right.
 /// Then the small Dolby block of every frame is replaced in place. The picture itself is not touched.
