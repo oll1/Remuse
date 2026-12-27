@@ -440,6 +440,7 @@ public struct FileReport: Sendable {
         let isDisc = isDiscVideo(left, right)
         var all = [
             withScore ? section("Quality", left?.scoreRows(isDisc), right?.scoreRows(isDisc)) : nil, section("General", left?.general, right?.general),
+            section("Details", left?.tags, right?.tags),
             section("Video", left.map { $0.checked($0.videoRows(isDisc), \.video) }, right.map { $0.checked($0.videoRows(isDisc), \.video) }), section("Dolby Vision", left?.dolbyRows, right?.dolbyRows),
         ].compactMap { $0 }
         all += tracks("Audio", left?.checkedAudio ?? [], right?.checkedAudio ?? [], [
@@ -449,7 +450,7 @@ public struct FileReport: Sendable {
         all += tracks("Subtitles", left?.subtitles ?? [], right?.subtitles ?? [], [
             { $0.language == $1.language && $0.isSigns == $1.isSigns && $0.format == $1.format }, { $0.language == $1.language && $0.isSigns == $1.isSigns },
         ])
-        return all + [section("Details", left?.tags, right?.tags), section("Chapters", left?.chapters, right?.chapters)].compactMap { $0 }
+        return all + [section("Chapters", left?.chapters, right?.chapters)].compactMap { $0 }
     }
 
     /// The first rule is the strictest one

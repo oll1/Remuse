@@ -54,6 +54,8 @@ func checkStoredHashes(_ output: URL, source: URL, in folder: URL) async throws 
     check("hash: shown next to the tracks", shown == [stored.video, stored.audio[0]], "\(shown)")
     let plain = try await FileReport.read(source), pair = FileReport.sections(plain, report).flatMap(\.lines).filter { $0.label.hasPrefix("Checksum") }
     check("hash: a file without them is not different", pair.count == 3 && !pair.contains(where: \.isDifferent), "\(pair)")
+    let titles = FileReport.sections(report, nil).map(\.title)
+    check("report: details follow general", titles.firstIndex(of: "Details") == titles.firstIndex(of: "General").map { $0 + 1 }, "\(titles)")
     var checked = report
     checked.currentHash = try await stored.current(mp4)
     func notes(_ a: FileReport, _ b: FileReport?) -> [FrameCheck.Line?] { FileReport.sections(a, b).flatMap(\.lines).filter { $0.label == "Checksum (XXH3)" }.map { b == nil ? $0.leftNote : $0.rightNote } }
