@@ -163,6 +163,7 @@ public struct Converter: Sendable {
         // Before copying, because reading everything back from a slow drive takes long
         let quality = try await compare(target, with: checksums, in: work)
         if quality.isDifferent, fm.fileExists(atPath: output.path) { throw RemuxError("\(quality.text) The existing MP4 was not replaced.") }
+        if !quality.isDifferent { try ContentHash.read(Self.contentHash(in: work)).write(to: target) }
         let size = Self.size(target)
         var checksum: Data?
         if plan.writesLocally { checksum = try await copy(target, to: partial, step: "Copying to destination", withChecksum: checksCopy) }
@@ -266,7 +267,7 @@ public struct Converter: Sendable {
         a += ["-map_chapters", "0", "-movie_timescale", "48000", "-movflags", "+faststart", "-map_metadata:g", "-1"]
         for tag in settings.tags + ["hd_video=\(info.resolutionFlag)"] + created { a += ["-metadata", tag] }
         let names = audio.map { $0.isCopied ? $0.track.copiedName : $0.track.convertedName(settings.audioFormat) } + subtitles.map(\.track.name)
-        return a + ["-metadata", TrackNames.placeholder(for: names), "-f", "mp4", "-y", output.path]
+        return a + ["-metadata", TrackNames.placeholder(for: names, room: ContentHash.room(audio: audio.count)), "-f", "mp4", "-y", output.path]
     }
 
     // MARK: Steps
@@ -301,12 +302,15 @@ public struct Converter: Sendable {
         }
     }
 
+    private static func contentHash(in work: URL) -> URL { work.appendingPathComponent("content.txt") }
+
     private func compare(_ file: URL, with original: URL, in work: URL) async throws -> QualityCheck {
         let result = work.appendingPathComponent("copy.txt")
         // All stored sound counts. When it starts later than the picture, ffmpeg would leave out as much at the end.
         try await FFmpeg.run(
             ["-hide_banner", "-loglevel", "error", "-ignore_editlist", "1", "-i", file.path] + QualityCheck.arguments(
-                audio: Self.audioInMP4(info, settings).enumerated().map { .init(id: $0.offset, isMixedDown: false, isCopied: $0.element.isCopied) }, onlyPicture: keepsDolbyVision, output: result.path),
+                audio: Self.audioInMP4(info, settings).enumerated().map { .init(id: $0.offset, isMixedDown: false, isCopied: $0.element.isCopied) }, onlyPicture: keepsDolbyVision, output: result.path)
+                + ContentHash.arguments(output: Self.contentHash(in: work).path),
             step: "Comparing with the original", length: length, frames: length * info.frameRate, report: report)
         return QualityCheck(original: try QualityCheck.read(original), copy: try QualityCheck.read(result), info: info, settings: settings)
     }

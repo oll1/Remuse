@@ -83,7 +83,7 @@ struct InfoView: View {
             if let verdict = info.verdict {
                 Label(verdict, systemImage: "scalemass").textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
-            ForEach(info.check) { line in
+            ForEach(info.check + info.verified) { line in
                 Label { Text(line.text).textSelection(.enabled) } icon: {
                     Image(systemName: line.isSame ? "checkmark.circle.fill" : "notequal.circle.fill").foregroundStyle(line.isSame ? .green : .orange)
                 }
@@ -97,11 +97,12 @@ struct InfoView: View {
                     Button("Stop") { info.stop() }
                 }
                 .font(.callout)
-            } else if info.canCompare || !info.toMeasure.isEmpty {
+            } else if info.canCompare || info.canVerify || !info.toMeasure.isEmpty {
                 HStack {
                     if info.canCompare {
                         Button("Compare Every Frame") { info.compare() }.help("Checks whether picture and sound are bit-identical")
                     }
+                    if info.canVerify { Button("Check for Damage") { info.verify() }.help("Compares picture and sound with the checksums that Remuse stored when converting") }
                     if !info.toMeasure.isEmpty { Button("Measure Dolby Vision Layers") { info.measure() }.help("Shows the size of the second layer") }
                     Text("Reads everything, which can take minutes.").foregroundStyle(.secondary)
                 }

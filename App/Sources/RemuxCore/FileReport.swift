@@ -30,6 +30,8 @@ public struct FileReport: Sendable {
     public var repairs: [String] = []
     /// Only on request, because all of the file is read
     public var measured: Measured?
+    /// Checksums that Remuse stored when converting
+    public let contentHash: ContentHash?
 
     /// What the score and the advice about Apple devices need
     struct Picture: Sendable {
@@ -145,7 +147,7 @@ public struct FileReport: Sendable {
             ("Container", container.contains("matroska") ? "Matroska (MKV)" : container.contains("mp4") ? "MP4" : container == "mpegts" ? "Blu-ray stream (M2TS)" : container),
             ("Size", bytes.map(Self.size)), ("Length", length > 0 ? formatDuration(length) : nil), ("Bit rate", rate(bytes)),
             ("Title", tags["title"]), ("Created at", tags["creation_time"].map(Self.localTime)), ("Created by", tags["encoder"]),
-            ("Cover picture", streams.contains(where: isPicture) ? "Yes" : nil),
+            ("Cover picture", streams.contains(where: isPicture) ? "Yes" : nil), ("Checksums", ContentHash(tags: tags) == nil ? nil : "Stored in the file"),
         ])
 
         let codec = v.codec_name ?? "", width = v.width ?? 0, height = v.height ?? 0
@@ -213,12 +215,13 @@ public struct FileReport: Sendable {
             codec: codec, tag: v.codec_tag_string ?? "", depth: Self.depth(pixels), hdr: hdr, transfer: v.color_transfer ?? "", primaries: v.color_primaries ?? "", start: startTime(v), frameRate: frames, bytes: videoBytes, fileBytes: bytes, isMP4: container.contains("mp4"), isMKV: container.contains("matroska"),
             isFromMakeMKV: program.contains("makemkv"), encoder: encoder(in: start, tag: v.tags?.first { $0.key.lowercased() == "encoder" }?.value ?? "", program: program))
         return FileReport(
-            url: url, duration: length, general: general, video: video, tags: Self.details(tags), chapters: chapters, audio: audio, subtitles: subtitles, dolby: dolby, width: width, height: height, picture: picture)
+            url: url, duration: length, general: general, video: video, tags: Self.details(tags), chapters: chapters, audio: audio, subtitles: subtitles, dolby: dolby, width: width, height: height, picture: picture,
+            contentHash: ContentHash(tags: tags))
     }
 
     private static func details(_ tags: [String: String]) -> [Row] {
         var tags = tags
-        for key in ["title", "encoder", "creation_time", "major_brand", "minor_version", "compatible_brands"] { tags[key] = nil }
+        for key in ["title", "encoder", "creation_time", "major_brand", "minor_version", "compatible_brands", ContentHash.tag.lowercased()] { tags[key] = nil }
         if tags["synopsis"] == tags["description"] { tags["synopsis"] = nil }
         let names = [
             ("media_type", "Type"), ("show", "Series"), ("season_number", "Season"), ("episode_sort", "Episode"), ("episode_id", "Episode ID"), ("date", "Date"), ("genre", "Genre"), ("network", "Network"),

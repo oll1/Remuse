@@ -136,8 +136,17 @@ public enum Metadata {
     static func apply(_ changes: [Change], _ poster: Poster? = nil, to index: Data) throws -> Data {
         guard !changes.isEmpty || poster != nil else { return index }
         let unsupported = RemuxError("The structure of this MP4 is not supported.")
-        var drop: [[UInt8]] = [], added = Data()
+        var drop: [[UInt8]] = [], added = Data(), own = false
         for c in changes {
+            if c.key == ContentHash.tag {
+                // Not one of Apple's, so it is stored with its name
+                own = true
+                if !c.value.isEmpty {
+                    added += MP4Index.box("----", MP4Index.box("mean", Data(count: 4) + Data("com.apple.iTunes".utf8)) + MP4Index.box("name", Data(count: 4) + Data(c.key.utf8))
+                        + MP4Index.box("data", MP4Index.bytes(UInt32(1)) + Data(count: 4) + Data(c.value.utf8)))
+                }
+                continue
+            }
             guard let (type, kind) = boxes[c.key] else { throw RemuxError("Unknown tag \(c.key)") }
             drop.append(type)
             if c.key == "genre" { drop.append(Array("gnre".utf8)) }  // older form with a number
@@ -163,6 +172,10 @@ public enum Metadata {
         }
         func type(_ b: MP4Index.Box) -> [UInt8] { Array(index[b.start + 4..<b.start + 8]) }
 
+        func isOwn(_ b: MP4Index.Box) -> Bool {
+            b.type == "----" && MP4Index.boxes(index, b.body..<b.end).contains { $0.type == "name" && index[$0.body..<$0.end].dropFirst(4).elementsEqual(ContentHash.tag.utf8) }
+        }
+
         let newList = MP4Index.box("ilst", added)
         let newMeta = MP4Index.box("meta", Data(count: 4) + MP4Index.box("hdlr", Data(count: 8) + Data("mdirappl".utf8) + Data(count: 9)) + newList)
         guard let moov = MP4Index.boxes(index, 0..<index.count).first, moov.type == "moov" else { throw unsupported }
@@ -179,7 +192,7 @@ public enum Metadata {
                 var parts = try rebuild(meta.body + head..<meta.end) { list in
                     guard list.type == "ilst", !hasList else { return nil }
                     hasList = true
-                    return MP4Index.box("ilst", try rebuild(list.body..<list.end) { drop.contains(type($0)) ? Data() : nil } + added)
+                    return MP4Index.box("ilst", try rebuild(list.body..<list.end) { drop.contains(type($0)) || (own && isOwn($0)) ? Data() : nil } + added)
                 }
                 if !hasList { parts += newList }
                 return MP4Index.box("meta", index[meta.body..<meta.body + head] + parts)

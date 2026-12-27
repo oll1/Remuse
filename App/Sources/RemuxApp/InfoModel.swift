@@ -35,12 +35,15 @@ final class InfoModel {
     private(set) var files: [InfoFile] = []
     var onlyDifferences = false
     /// Reading whole files, one thing at a time
-    enum Work { case measuring, comparing }
+    enum Work { case measuring, comparing, verifying }
     private(set) var work: Work?
     @ObservationIgnored private var working: Task<Void, Never>?
     /// What comparing all frames found
     private(set) var check: [FrameCheck.Line] = []
     private(set) var checkError: String?
+    /// Whether picture and sound are still what Remuse stored when converting
+    private(set) var verified: [FrameCheck.Line] = []
+    var canVerify: Bool { verified.isEmpty && files.contains { $0.report?.contentHash != nil } }
     enum Page { case details, picture }
     var page = Page.details
     let stills = StillModel()
@@ -90,7 +93,7 @@ final class InfoModel {
     }
 
     func close(_ file: InfoFile) {
-        if file.progress != nil || work == .comparing { stop() }
+        if file.progress != nil || work == .comparing || work == .verifying { stop() }
         forget()
         file.task?.cancel()
         files.removeAll { $0.id == file.id }
@@ -156,14 +159,34 @@ final class InfoModel {
         }
     }
 
+    /// Compares files with the checksums inside them
+    func verify() {
+        guard work == nil else { return }
+        let files = files.filter { $0.report?.contentHash != nil }
+        (work, verified, checkError) = (.verifying, [], nil)
+        working = Task {
+            defer { work = nil }
+            var found: [FrameCheck.Line] = []
+            for file in files where !Task.isCancelled {
+                file.progress = 0
+                defer { file.progress = nil }
+                do {
+                    let lines = try await file.report?.contentHash?.check(file.url) { value in Task { @MainActor in if file.progress != nil { file.progress = value } } } ?? []
+                    found += self.files.count > 1 ? lines.map { .init(text: "\(file === self.files.first ? "Left" : "Right") file: \($0.text)", isSame: $0.isSame) } : lines
+                } catch { if !Task.isCancelled { checkError = error.localizedDescription } }
+            }
+            if !Task.isCancelled { verified = found }
+        }
+    }
+
     private func forget() {
-        (check, checkError) = ([], nil)
+        (check, checkError, verified) = ([], nil, [])
         stills.clear()
     }
 
     func copyText() {
         guard let left = files.first?.report else { return }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(FileReport.text(left, files.count > 1 ? files[1].report : nil, check: check), forType: .string)
+        NSPasteboard.general.setString(FileReport.text(left, files.count > 1 ? files[1].report : nil, check: check + verified), forType: .string)
     }
 }

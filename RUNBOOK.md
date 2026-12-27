@@ -128,7 +128,9 @@ The "…" menu at the top works on the whole list:
 - **Quick Check for Damage** reads 16 MB from 64 places of each file. It finds files that were cut off or damaged in larger areas, but not a single wrong bit.
 - **Full Check for Damage** reads everything and finds every change. A network drive with 110 MB/s needs about 2.5 hours per TB. It can be stopped at any time: files that were completely checked in the last 14 days are left out the next time. Right-click files to check only these.
 
-The first check only remembers the files. From then on, a file with other content but the same size and date is reported as damaged. Then restore it from a backup or convert it again. The checksums are only on this Mac, in `~/Library/Application Support/Remuse/Checksums.json`. If your NAS uses Btrfs or ZFS, its own "scrub" does the same without the network.
+MP4s converted since December 27, 2026 contain checksums of their picture and sound. The full check compares them the first time it sees a file and after every edit, so it also finds damage from before the first check. The file is then read twice. In the Info view, "Check for Damage" does the same for a single file. Subtitles, chapters and details are not part of these checksums.
+
+For all other files, the first check only remembers them. From then on, a file with other content but the same size and date is reported as damaged. Then restore it from a backup or convert it again. What the check remembers is only on this Mac, in `~/Library/Application Support/Remuse/Checksums.json`. If your NAS uses Btrfs or ZFS, its own "scrub" does the same without the network.
 
 ## Update or rebuild the app
 
@@ -307,6 +309,8 @@ Check what is listed before deleting it.
 | Missing episodes are only listed for seasons that are in the folder, and for seasons between them | Someone may only want to keep some of the seasons. Specials (season 0) and episodes that were not broadcast yet are never missing |
 | Copies are files with the same series and episode, or the same film and year | Up to 3 points apart they count as equal, like in the comparison. The app never deletes a copy |
 | The damage check has a quick and a full version | No checksum can say anything about bytes that were not read. Samples are enough for files that were cut off, only reading everything finds single wrong bits |
+| Checksums of picture and sound are stored in the MP4 (tag `REMUSE_HASH`) | They are made in the same run as the comparison with the original, so the MP4 is not read again. They stay right when details or the name change, and are known on every Mac. Only written when the comparison found no difference. The data is hashed as it is stored, not decoded, so another version of ffmpeg gets the same result. Check by hand: `ffmpeg -v error -ignore_editlist 1 -i file.mp4 -map 0:v:0 -map 0:a -c copy -f streamhash -hash md5 -` |
+| These checksums use MD5 | It only has to find accidental damage, where MD5 is as good as SHA-256. Nothing protects against forgery here, because the checksum in the file could be changed too. Measured on the Intel Mac: MD5 546 MB/s, SHA-256 213, Murmur3 3,456. Murmur3 would also do, but few other tools know it, and a NAS with 110 MB/s is the limit anyway |
 | A file with another date is "edited", not damaged | Updating the details of an MP4 also changes its content. Damage on a drive does not change the date |
 
 ### App and releases
@@ -318,6 +322,7 @@ Check what is listed before deleting it.
 | Touch Bar only while the app is in front | macOS has no official way to show it over other apps |
 | The queue is not kept after quitting | Not needed |
 | The window has no title | Like most Mac apps. The name is still in the menu bar and the Window menu |
+| Each part of `CoreCheck` is a function | As one large block with `await`, it took the compiler 9 minutes instead of 1 |
 | `CoreCheck` instead of XCTest | XCTest needs the full Xcode |
 | Releases are compared by the date of their commit | Versions contain a commit and can't be sorted. `build.sh` writes the date into the app |
 | The app only tells about new versions and doesn't install them | Replacing itself would need more code or an extra framework |
@@ -332,6 +337,7 @@ Check what is listed before deleting it.
 
 - **German subtitles:** the text recognition is set to English (`recognitionLanguages` in `PgsToSrt`), so German picture subtitles can't be chosen, even when German audio is included. macOS also supports German (`de-DE`), so no extra software is needed. To do: pass the language of the track, allow German tracks in `isConvertible`, and check the corrections in `clean()`, which are made for English (such as "l" to "I"). Not tested yet how well it reads them.
 - **Keep the original when subtitles are doubtful:** "Remove the original after converting" only looks at video and audio. When the text recognition marks many uncertain lines, the MKV should be kept, because it is the only source for reading them again.
+- **Checksums for older MP4s:** add them when updating a file. Everything has to be read, and they only prove that the file has not changed since then, not that it equals the original.
 - **Eject the disc after ripping:** an optional switch.
 - **Watch a folder:** new MKVs in a chosen folder are added to the queue by themselves, once they are completely copied.
 - **Remember the library:** keep the list of a folder after quitting, read only new and changed files, and show what changed since the last time. Only worth it when reading the folders on the NAS takes too long.

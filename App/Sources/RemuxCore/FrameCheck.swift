@@ -6,6 +6,7 @@ public enum FrameCheck {
         public let text: String
         public let isSame: Bool
         public var id: String { text }
+        public init(text: String, isSame: Bool) { self.text = text; self.isSame = isSame }
     }
     /// `stored`: the data as it is in the file. `decoded`: the sound itself, which is the same in every lossless format.
     /// `mixed`: the 5.1 mix of 7.1, as Remuse makes it.

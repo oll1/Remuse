@@ -4,6 +4,7 @@ import AVFoundation
 import Foundation
 @testable import RemuxCore
 
+// Each part is a function: the compiler takes very long for one large block with "await"
 setbuf(stdout, nil)  // shows the last check when something crashes
 var failures = 0
 func check(_ name: String, _ ok: Bool, _ detail: @autoclosure () -> String = "") {
@@ -60,7 +61,7 @@ check("TV tags", tv.tags[0] == "title=What/If" && tv.fileName == "A B - S00E03 -
 check("title required", JobSettings().problem != nil)
 
 // MARK: Files of a folder
-do {
+@MainActor func part1() async throws {
     let folder = file("mixed")
     for name in ["E10.mkv", "E2.mkv", "E2.mp4", "Season 02/E1.mkv", "Season 02/E1.M4V", ".hidden.mp4", "a.srt", "Season 02/._E1.mkv"] {
         let f = folder.appendingPathComponent(name)
@@ -71,6 +72,7 @@ do {
     check("MKVs and MP4s of a folder", found == ["E2.mkv", "E2.mp4", "E10.mkv", "Season 02/E1.M4V", "Season 02/E1.mkv"] || found == ["E2.mkv", "E2.mp4", "E10.mkv", "Season 02/E1.mkv", "Season 02/E1.M4V"], "\(found)")
     check("single files", VideoFiles.find(file("x/missing.mkv")).count == 1 && VideoFiles.find(folder.appendingPathComponent("a.srt")).isEmpty)
 }
+try await part1()
 
 // MARK: Track choice
 print("Track choice")
@@ -185,7 +187,7 @@ let tag = try await ProcessRunner.output(Tools.locate("ffprobe"), ["-v", "error"
 check("hvc1 and tags", tag.contains("hvc1") && tag.contains("Movie (2020)") && tag.contains("9"), tag)
 let names = try await ProcessRunner.output(Tools.locate("ffprobe"), ["-v", "error", "-show_entries", "stream_tags=name,handler_name:format_tags=description,synopsis,genre,date,hd_video", "-of", "json", output.path])
 check("new audio name and description", names.contains("ALAC 5.1") && !names.contains("DTS") && ["\"synopsis\": \"What it is about\"", "\"genre\": \"Drama\"", "\"date\": \"2020-02-03\"", "\"hd_video\": \"0\""].allSatisfy { names.contains($0) }, names)
-do {
+@MainActor func part2() async throws {
     // The picture of the MP4
     let folder = file("poster")
     try fm.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -215,9 +217,10 @@ do {
     let again = try await Metadata.update(late, [.init(key: "genre", value: "Horror")]), kept = try await stored(late)
     check("poster stays when details change", again.hasCover && kept == jpg.data && again.tags["genre"] == "Horror")
 }
+try await part2()
 check("progress reported", steps.all.contains { $0.step == "Writing MP4" && $0.fraction > 0.9 })
 
-do {
+@MainActor func part3() async throws {
     // As with an original on a slow drive
     let base = file("from nas")
     try fm.createDirectory(at: base, withIntermediateDirectories: true)
@@ -241,6 +244,7 @@ do {
     check("fast drive: nothing is copied", !fastSteps.contains { $0.hasPrefix("Copying") } && fast.quality == first.quality, "\(fastSteps)")
     check("no copy when it is read only once", !checkedSteps.contains(step) && !silentSteps.contains(step), "\(checkedSteps) \(silentSteps)")
 }
+try await part3()
 
 try Data("keep".utf8).write(to: output)
 await fails("existing file is not replaced", containing: "already exists") { _ = try await converter(settings).run() }
@@ -296,7 +300,7 @@ for (name, volume, expected) in [
 }
 check("output fields", MakeMKVOutput.fields(#"1,"a, \"b\"",,2"#) == ["1", "a, \"b\"", "", "2"])
 
-do {
+@MainActor func part4() async throws {
     // As MakeMKV lists real discs: number, source, minutes, pieces, languages of the sound
     func listed(_ rows: [(Int, String, Double, [Int], [String])]) -> Disc {
         var d = Disc()
@@ -322,6 +326,7 @@ do {
     let dvd = listed([(0, "2", 45, [1, 2], ["eng"]), (1, "1", 50, [1, 2], ["eng"])])
     check("DVD keeps its order and both episodes", dvd.titles.map(\.id) == [0, 1] && dvd.suggestion.titles == [0, 1], "\(dvd.suggestion.titles)")
 }
+try await part4()
 
 let discVideo = file("disc.mkv"), fake = file("makemkvcon"), mode = file("mode"), calls = file("calls")
 try await ProcessRunner.run(Tools.locate("ffmpeg"), ["-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=24:duration=3", "-f", "lavfi", "-i", "sine=duration=3", "-c:v", "libx264", "-c:a", "ac3", discVideo.path]) { _ in }
@@ -405,7 +410,7 @@ check("rip profile", (try? XMLDocument(xmlString: profile)) != nil && profile.co
 var noEnglish = episodeTitle
 noEnglish.audio.removeAll { $0.language == "eng" }
 check("rip without English audio", MakeMKV.profile(for: noEnglish) == nil && MakeMKV.profile(for: noEnglish, languages: ["deu"]) == nil)
-do {
+@MainActor func part5() async throws {
     /// The selection for a format in a profile
     func rule(_ profile: String?, _ format: String) -> String? {
         profile.flatMap { $0.components(separatedBy: "input=\"\(format)\"").dropFirst().first?.components(separatedBy: "defaultSelection=\"$app_DefaultSelectionString,-sel:audio").dropFirst().first?.components(separatedBy: "\"").first }
@@ -423,6 +428,7 @@ do {
     var both = disc; both.titles[0].audio = title.audio
     check("languages of the disc", both.otherLanguages == ["deu", "fra"] && Disc.name(ofLanguage: "deu") == "German")
 }
+try await part5()
 try use("unreadable")
 await fails("disc unreadable", containing: "scratched") { _ = try await makeMKV.read("disk2") { _ in } }
 
@@ -462,7 +468,7 @@ check("rip: space", MakeMKV.missingSpace(for: [title(0, 1e7, [])], in: rips) != 
 
 // MARK: Lengths of episodes
 print("Episode lengths")
-do {
+@MainActor func part6() async throws {
     // Real season on two discs. The second one is only found because it fits to the minute.
     let real = [1: 54, 2: 61, 3: 57, 4: 56, 5: 53, 6: 51, 7: 60, 8: 65], second = [3321.0, 3169, 3017]
     for start in [1, 3, 5, 7] {
@@ -490,9 +496,10 @@ do {
     check("marked titles", EpisodeLengths.outliers(disc, numbers: [1, 2, 3], minutes: season).isEmpty && EpisodeLengths.outliers(disc, numbers: [1, 4, 3], minutes: season) == [1]
         && EpisodeLengths.outliers([3219], numbers: [2], minutes: season) == [0])
 }
+try await part6()
 
 // MARK: Files with the number of another episode
-do {
+@MainActor func part7() async throws {
     let season = [1: 54, 2: 61, 3: 57, 4: 49, 5: 65, 6: 52]
     func o(_ files: [(Int, Double)], _ m: [Int: Int]) -> [[Int]] { EpisodeLengths.others(files.map { (number: $0.0, seconds: $0.1 * 60) }, minutes: m) }
     check("file: right number", o([(1, 53.6)], season) == [[]] && o([(1, 53.6), (2, 60.1), (3, 56.6)], season) == [[], [], []])
@@ -507,10 +514,11 @@ do {
     check("files: all the same length", o([(1, 23.7), (7, 23.7)], Dictionary(uniqueKeysWithValues: (1...12).map { ($0, 24) })) == [[], []])
     check("suggestion as text", EpisodeLengths.text([2]) == "The length fits episode 2 better" && EpisodeLengths.text([2, 5]) == "The length fits episodes 2 or 5 better")
 }
+try await part7()
 
 // MARK: Names of finished files
 print("Renaming")
-do {
+@MainActor func part8() async throws {
     func s(_ series: String, _ season: Int, _ episode: Int, _ title: String = "") -> JobSettings {
         var s = JobSettings()
         (s.kind, s.series, s.season, s.episode, s.episodeTitle) = (.tvShow, series, season, episode, title)
@@ -550,10 +558,11 @@ do {
     check("nothing is left aside", try fm.contentsOfDirectory(atPath: folder.path).allSatisfy { !$0.hasSuffix(".renaming") })
     check("a film with another title is unsure", Renaming.suggestion(for: at("title_t00.mp4"), film)!.isUnsure && !swap[0].isUnsure)
 }
+try await part8()
 
 // MARK: Damaged files
 print("Damage")
-do {
+@MainActor func part9() async throws {
     let video = file("big.bin"), saved = file("sums.json"), size = 40 << 20
     try Data((0..<size).map { UInt8(truncatingIfNeeded: $0 &* 31 >> 7) }).write(to: video)
     let day = Date(timeIntervalSince1970: 1_700_000_000)
@@ -606,10 +615,15 @@ do {
     check("damage: cut off", try await sums.check(moved, full: false) == .changed)
     await fails("damage: no file", containing: "not found") { _ = try await sums.check(file("never.mkv"), full: false) }
 }
+try await part9()
+
+// MARK: Checksums inside the MP4
+print("Stored checksums")
+try await checkStoredHashes(output, source: source.url, in: file("hash"))
 
 // MARK: Installed programs
 print("Programs")
-do {
+@MainActor func part10() async throws {
     func tool(_ name: String, _ text: String) throws -> URL {
         let url = file(name)
         try "#!/bin/sh\n\(text)\n".write(to: url, atomically: true, encoding: .utf8)
@@ -629,6 +643,7 @@ do {
     check("MakeMKV version", makeMKV.state == .found(version: "2.1.0") && makeMKV.path == app.path, "\(makeMKV)")
     check("MakeMKV missing", !ToolStatus.makeMKV(at: nil).works)
 }
+try await part10()
 
 // MARK: Subtitle editor
 print("Checked subtitles")
@@ -659,7 +674,7 @@ check("old corrections are removed", store.load(track: 0) == nil)
 
 // MARK: Chapters of a long file with subtitles
 print("Chapters")
-do {
+@MainActor func part11() async throws {
     let starts = [0.0, 122.998, 214.756, 617.575, 1187.061, 1422.338], length = 5000.0
     var meta = ";FFMETADATA1\n"
     for (n, s) in starts.enumerated() {
@@ -717,9 +732,10 @@ do {
     }
     check("late subtitles keep their time", last.contains("01:20:05,000 --> 01:20:07,000"), last)
 }
+try await part11()
 
 print("Drives")
-do {
+@MainActor func part12() async throws {
     let gb: Int64 = 1_000_000_000
     func plan(_ original: Bool, _ output: Bool, same: Bool = true, twice: Bool = true, _ speed: Double?, free: Int64 = 400) -> Drive.Plan {
         Drive.plan(original: original, output: output, sameDrive: same, readsTwice: twice, speed: speed, size: 30 * gb, free: free * gb)
@@ -824,9 +840,10 @@ do {
     try await ProcessRunner.run(URL(fileURLWithPath: "/usr/bin/hdiutil"), ["detach", "-quiet", "-force", mount.path]) { _ in }
     if let problem { throw problem }
 }
+try await part12()
 
 print("Sound that starts later than the picture")
-do {
+@MainActor func part13() async throws {
     let late = file("late.mkv"), base = file("late")
     try fm.createDirectory(at: base, withIntermediateDirectories: true)
     try await ProcessRunner.run(Tools.locate("ffmpeg"), ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=d=5:s=320x180:r=24", "-itsoffset", "0.002", "-f", "lavfi", "-i", "anoisesrc=d=5:r=48000:a=0.3", "-map", "0:v", "-map", "1:a", "-af", "aformat=channel_layouts=5.1", "-c:v", "libx264", "-c:a", "dca", "-strict", "-2", "-metadata:s:a:0", "language=eng", late.path]) { _ in }
@@ -835,9 +852,10 @@ do {
     let result = try await Converter(info: MediaInfo.read(late), settings: s, outputFolder: base, replaceExisting: true) { _ in }.run()
     check("is bit-identical", result.quality.isIdentical, result.quality.text)
 }
+try await part13()
 
 print("Dolby Vision")
-do {
+@MainActor func part14() async throws {
     // As ffprobe reports it for files made with mkvmerge
     func video(_ profile: Int?, _ compatibility: Int = 0) throws -> MediaInfo {
         let side = profile.map { #","side_data_list":[{"side_data_type":"Mastering display metadata"},{"side_data_type":"DOVI configuration record","dv_profile":\#($0),"dv_bl_signal_compatibility_id":\#(compatibility)}]"# } ?? ""
@@ -854,9 +872,10 @@ do {
     check("only discs are read", noLayer == nil)
     check("profile 5 is skipped", closed.videoProblem?.contains("profile 5") == true && closed.videoNote == nil)
 }
+try await part14()
 
 print("File info")
-do {
+@MainActor func part15() async throws {
     func tags(_ bytes: Int, _ more: String = "") -> String { #""tags":{"language":"eng","DURATION-eng":"00:01:40.0","NUMBER_OF_BYTES-eng":"\#(bytes)"\#(more)}"# }
     func dolby(_ profile: Int, _ second: Int, _ fits: Int) -> String {
         #""side_data_list":[{"side_data_type":"DOVI configuration record","dv_profile":\#(profile),"dv_level":6,"rpu_present_flag":1,"el_present_flag":\#(second),"bl_present_flag":1,"dv_bl_signal_compatibility_id":\#(fits)}]"#
@@ -1108,9 +1127,10 @@ do {
     let copied = FileReport.text(disc, mp4, check: bed)
     check("report as text", copied.contains("a.mkv") && !copied.contains(dir.path) && copied.contains("Video\n- Format: HEVC (H.265), Main 10, level 5.1\n") && copied.contains("- Profile: 7 (disc) | 8.1") && copied.contains("Worth a look"), copied)
 }
+try await part15()
 
 print("Already converted")
-do {
+@MainActor func part16() async throws {
     let base = file("existing"), season = base.appendingPathComponent("Show (2015)/Season 1")
     try fm.createDirectory(at: season, withIntermediateDirectories: true)
     var s = settings
@@ -1130,9 +1150,10 @@ do {
         check("converting is refused", false)
     } catch { check("converting is refused", (error as? AlreadyConverted)?.file.lastPathComponent == s.fileName && (try? Data(contentsOf: mp4)) == Data([1])) }
 }
+try await part16()
 
 print("New versions")
-do {
+@MainActor func part17() async throws {
     func answer(_ tag: String, _ date: String, page: String = "https://github.com/oll1/Remuse/releases/tag/x") -> Data {
         Data(#"{"tag_name":"\#(tag)","html_url":"\#(page)","created_at":"\#(date)","draft":false}"#.utf8)
     }
@@ -1150,9 +1171,10 @@ do {
     let odd = await [ask(Data(), status: 500), ask(Data("x".utf8)), ask(answer("1", "2026-12-26T11:00:00Z", page: "https://example.com/x"))]
     check("unexpected answers", odd.allSatisfy { if case .failed = $0 { true } else { false } }, "\(odd)")
 }
+try await part17()
 
 print("Several audio tracks")
-do {
+@MainActor func part18() async throws {
     let mkv = file("languages.mkv"), base = file("languages")
     try fm.createDirectory(at: base, withIntermediateDirectories: true)
     try await ProcessRunner.run(Tools.locate("ffmpeg"), ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=d=6:s=320x180:r=24", "-f", "lavfi", "-i", "anoisesrc=d=6:r=48000:a=0.3", "-filter_complex", "[1:a]asplit=4[a][b][c][d];[a]pan=5.1|c0=c0|c1=0.5*c0|c2=c0|c3=c0|c4=0.3*c0|c5=c0[g];[b]pan=5.1|c0=0.7*c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0[e];[c]pan=7.1|c0=c0|c1=0.2*c0|c2=c0|c3=c0|c4=c0|c5=c0|c6=c0|c7=c0[f];[d]pan=stereo|c0=c0|c1=0.4*c0[h]", "-map", "0:v", "-map", "[g]", "-map", "[e]", "-map", "[f]", "-map", "[h]", "-c:v", "libx264", "-c:a:0", "ac3", "-c:a:1", "pcm_s24le", "-c:a:2", "pcm_s24le", "-c:a:3", "ac3", "-metadata:s:a:0", "language=ger", "-metadata:s:a:1", "language=eng", "-metadata:s:a:2", "language=fre", "-metadata:s:a:3", "language=ger", "-disposition:a:0", "default", mkv.path]) { _ in }
@@ -1164,6 +1186,7 @@ do {
     check("order", s.audioTracks == [1, 0])
     func convert(_ s: JobSettings) async throws -> (ConversionResult, MediaInfo) {
         let r = try await Converter(info: info, settings: s, outputFolder: base, replaceExisting: true) { _ in }.run()
+        try await checkStoredHash(r.file)
         return (r, try await MediaInfo.read(r.file))
     }
     let (two, twoInfo) = try await convert(s)
@@ -1186,9 +1209,10 @@ do {
     let one = QualityCheck.Checksums(video: "v", audio: "a b")
     check("a checksum for each track", try QualityCheck.parse("0,v,v\n1,a,a\n2,a,b\n") == one)
 }
+try await part18()
 
 print("Original TrueHD track")
-do {
+@MainActor func part19() async throws {
     let mkv = file("truehd.mkv"), base = file("truehd")
     try fm.createDirectory(at: base, withIntermediateDirectories: true)
     // ffmpeg writes TrueHD only up to 5.1, so PCM stands for a 7.1 track
@@ -1198,6 +1222,7 @@ do {
     s.title = "TrueHD"; s.audioTrack = 0
     func convert(_ s: JobSettings) async throws -> (QualityCheck, [AudioTrack]) {
         let r = try await Converter(info: info, settings: s, outputFolder: base, replaceExisting: true) { _ in }.run()
+        try await checkStoredHash(r.file)
         return (r.quality, try await MediaInfo.read(r.file).audio)
     }
     let off = try await convert(s)
@@ -1231,9 +1256,10 @@ do {
     let damaged = QualityCheck(original: .init(video: "v", audio: "a b"), copy: .init(video: "v", audio: "x c"), info: info, settings: s)
     check("a damaged original track is noticed", damaged.audio == .different && damaged.isDifferent)
 }
+try await part19()
 
 print("Audio sizes")
-do {
+@MainActor func part20() async throws {
     let long = file("sizes.mkv"), base = file("sizes")
     try fm.createDirectory(at: base, withIntermediateDirectories: true)
     // The first half is loud noise, the second one nearly silent, so one piece alone would be far off
@@ -1257,9 +1283,10 @@ do {
     check("size of a longer original is not used", try bytes(#""tags":{"NUMBER_OF_BYTES":"1464112464","DURATION":"02:04:02.2"}"#) == nil)
     check("text", AudioSize.text(1_682_580_805) == "1.7 GB" && AudioSize.text(368_900_000) == "369 MB" && AudioSize.text(999_000_000) == "1.0 GB")
 }
+try await part20()
 
 print("Track names")
-do {
+@MainActor func part21() async throws {
     let mkv = file("tracks.mkv"), base = file("tracks")
     try fm.createDirectory(at: base, withIntermediateDirectories: true)
     let texts = [file("full.srt"), file("signs.srt")]
@@ -1297,10 +1324,11 @@ do {
     check("finished MP4s are updated", isMissing && isDone && before != after && after.map { $0.components(separatedBy: " - ")[0] } == ["First", "Second"] && hashBefore == hashAfter, "\(before) \(after)")
     check("one subtitle track keeps its language as name", single.count == 1 && !single[0].contains("Full"), "\(single)")
 }
+try await part21()
 
 // MARK: Quality check and season folders
 print("Quality check")
-do {
+@MainActor func part22() async throws {
     let mkv = file("sound.mkv")
     try await ProcessRunner.run(Tools.locate("ffmpeg"), ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=d=6:s=320x180:r=24", "-f", "lavfi", "-i", "anoisesrc=d=6:r=48000:a=0.3", "-filter_complex", "[1:a]asplit=2[a][b];[a]pan=7.1|c0=c0|c1=0.5*c0|c2=c0|c3=c0|c4=0.3*c0|c5=c0|c6=0.7*c0|c7=c0[x];[b]pan=5.1(side)|c0=c0|c1=c0|c2=c0|c3=c0|c4=0.4*c0|c5=c0[y]", "-map", "0:v", "-map", "[x]", "-map", "[y]", "-c:v", "libx264", "-bf", "3", "-c:a:0", "pcm_s24le", "-c:a:1", "ac3", mkv.path]) { _ in }
     let info = try await MediaInfo.read(mkv)
@@ -1366,9 +1394,10 @@ do {
     check("empty folder is removed again", !fm.fileExists(atPath: base.appendingPathComponent("Show X (2015)/Season 03").path))
     check("other seasons are untouched", fm.fileExists(atPath: mixed.file.path))
 }
+try await part22()
 
 print("Audio names")
-do {
+@MainActor func part23() async throws {
     let ff = try Tools.locate("ffmpeg")
     func sample(_ name: String, _ titles: [String], codec: String = "alac", _ more: [String] = []) async throws -> URL {
         let out = file(name)
@@ -1408,9 +1437,10 @@ do {
     await fails("write-protected file", containing: "permission") { _ = try await AudioNames.fix(MediaInfo.read(locked)) }
     check("write-protected file unchanged", try Data(contentsOf: locked) == content)
 }
+try await part23()
 
 print("Metadata")
-do {
+@MainActor func part24() async throws {
     let ff = try Tools.locate("ffmpeg")
     try await ProcessRunner.run(ff, ["-v", "error", "-f", "lavfi", "-i", "color=red:s=64x64", "-frames:v", "1", file("cover.png").path]) { _ in }
     func make(_ name: String, _ more: [String]) async throws -> URL {
@@ -1489,9 +1519,10 @@ do {
     check("other names are kept", corrected("English (2015) - S01E01", ["show": "Nihongo (2014)", "media_type": "10"]).1.isEmpty && corrected("Show (2015) - S01E01", ["show": "Show", "media_type": "10"]).1.isEmpty)
     check("nothing missing", Metadata.changes(for: tagged, settings: m, base: m).isEmpty, "\(Metadata.changes(for: tagged, settings: m, base: m))")
 }
+try await part24()
 
 print("Remembered corrections")
-do {
+@MainActor func part25() async throws {
     func cue(_ old: String, _ new: String) -> SubtitleCue { SubtitleCue(start: 0, end: 1, text: new, original: old) }
     let words = Corrections.learn(from: [
         cue("Basana, wait!", "Basara, wait!"), cue("It's Mlo's\nturn", "It's Mio's\nturn"), cue("the end", "they end"), cue("HighSchool", "High School"), cue("same", "same"),
@@ -1509,9 +1540,10 @@ do {
     await fails("unreadable file is not overwritten", containing: "format") { try store.save(["Abc": "Abd"], series: "Other") }
     check("still there", try Data(contentsOf: store.file) == Data("broken".utf8))
 }
+try await part25()
 
 print("Old name")
-do {
+@MainActor func part26() async throws {
     let old = file("old name"), new = file("new name"), suite = "CoreCheck-\(UUID().uuidString)"
     try fm.createDirectory(at: old, withIntermediateDirectories: true)
     try Data("1".utf8).write(to: old.appendingPathComponent("a"))
@@ -1529,6 +1561,7 @@ do {
     OldName.copySettings(["b": true], to: settings)
     check("settings are copied only once", settings.object(forKey: "b") == nil)
 }
+try await part26()
 
 print(failures == 0 ? "All checks passed" : "\(failures) checks failed")
 try? fm.removeItem(at: dir)

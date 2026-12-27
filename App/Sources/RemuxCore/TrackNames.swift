@@ -52,15 +52,22 @@ enum TrackNames {
     // MARK: New MP4s
 
     /// A tag that keeps room in the index, so that it can stay at the start of the file
-    static func placeholder(for names: [String]) -> String { "comment=" + String(repeating: "-", count: names.reduce(64) { $0 + 2 * $1.utf8.count + 32 }) }
+    static func placeholder(for names: [String], room: Int = 0) -> String { "comment=" + String(repeating: "-", count: names.reduce(64 + room) { $0 + 2 * $1.utf8.count + 32 }) }
 
     /// Puts the names into the room of the placeholder
     static func write(to mp4: URL) throws {
+        try edit(mp4) { try Metadata.apply([.init(key: "comment", value: "")], to: added(to: $0) ?? $0) }
+    }
+
+    /// Replaces the index in its place. What it doesn't need is left as free room, which can be used the next time.
+    static func edit(_ mp4: URL, _ change: (Data) throws -> Data) throws {
         let file = try FileHandle(forUpdating: mp4)
         defer { try? file.close() }
         let (old, position) = try MP4Index.read(file)
-        let named = try added(to: old) ?? old
-        var new = try Metadata.apply([.init(key: "comment", value: "")], to: named)
+        var new = try change(old)
+        if let moov = MP4Index.boxes(new, 0..<new.count).first, let last = MP4Index.boxes(new, moov.body..<moov.end).last, last.type == "free" {
+            new = MP4Index.box("moov", new[moov.body..<last.start])
+        }
         let room = old.count - new.count
         guard room == 0 || room >= 8 else { throw unsupported }
         if room > 0 { new = MP4Index.box("moov", new.dropFirst(8) + MP4Index.box("free", Data(count: room - 8))) }

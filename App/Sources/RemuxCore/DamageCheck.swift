@@ -12,6 +12,12 @@ public actor DamageCheck {
         case changed
         /// Other content, although size and date are the same
         case damaged
+        /// Seen for the first time or edited since then, but video and audio are still what Remuse stored when converting
+        case asConverted
+        /// Video or audio are not what Remuse stored when converting
+        case notAsConverted
+
+        public var isDamage: Bool { self == .damaged || self == .notAsConverted }
     }
 
     struct Record: Codable, Equatable {
@@ -35,25 +41,30 @@ public actor DamageCheck {
     /// Throws when the file can't be read
     public func check(_ url: URL, full: Bool, read: @escaping @Sendable (Int64) -> Void = { _ in }) async throws -> Result {
         guard let stamp = CopyCheck.Stamp(url) else { throw RemuxError("The file was not found. Is the network drive connected?") }
-        let reading = Task.detached { () throws -> (Data, Data?) in
-            let samples = try Self.samples(of: url)
-            read(0)
-            return (samples, full ? try Drive.checksum(of: url, read: read) : nil)
-        }
-        let (samples, all) = try await withTaskCancellationHandler { try await reading.value } onCancel: { reading.cancel() }
-        try Task.checkCancellation()
-        // Someone is writing to it
-        guard CopyCheck.Stamp(url) == stamp else { throw RemuxError("The file was changed during the check.") }
-
         let old = records[url.path]
         // Some network drives only keep whole or even seconds
         let isUntouched = old.map { $0.size == stamp.size && abs($0.date.timeIntervalSince(stamp.date)) <= 2 } ?? false
+        // Without an earlier checksum of everything, only the one inside the file can tell something. Then it is read twice.
+        let content = full && !(isUntouched && old?.all != nil) ? await ContentHash.stored(in: url) : nil
+        let reading = Task.detached { () throws -> (Data, Data?) in
+            let samples = try Self.samples(of: url)
+            read(0)
+            return (samples, full ? try Drive.checksum(of: url) { read(content == nil ? $0 : $0 / 2) } : nil)
+        }
+        let (samples, all) = try await withTaskCancellationHandler { try await reading.value } onCancel: { reading.cancel() }
+        try Task.checkCancellation()
+        let isContentSame = try await content?.check(url) { read(Int64(Double(stamp.size) * (1 + $0) / 2)) }.allSatisfy(\.isSame)
+        // Someone is writing to it
+        guard CopyCheck.Stamp(url) == stamp else { throw RemuxError("The file was changed during the check.") }
+
         if let old, isUntouched, old.samples != samples || (all != nil && old.all != nil && old.all != all) { return .damaged }
+        // Not remembered, otherwise it would count as unchanged the next time
+        if isContentSame == false { return .notAsConverted }
         var new = isUntouched ? old! : Record(size: stamp.size, date: stamp.date, samples: samples)
         if let all { (new.all, new.lastFull) = (all, .now) }
         if new != old { records[url.path] = new; isSaved = false }
         if full || Date.now.timeIntervalSince(lastSave) > 5 { save() }
-        return old == nil ? .new : isUntouched ? .same : .changed
+        return isContentSame == true ? .asConverted : old == nil ? .new : isUntouched ? .same : .changed
     }
 
     /// Files that were completely read since `date` and not touched afterwards
