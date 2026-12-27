@@ -83,7 +83,8 @@ struct InfoView: View {
             if let verdict = info.verdict {
                 Label(verdict, systemImage: "scalemass").textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
-            ForEach(info.check + info.verified) { line in
+            // What is fine is only shown next to the checksums, damage also here, where it is seen without scrolling
+            ForEach(info.check + info.verified.filter { !$0.isSame }) { line in
                 Label { Text(line.text).textSelection(.enabled) } icon: {
                     Image(systemName: line.isSame ? "checkmark.circle.fill" : "notequal.circle.fill").foregroundStyle(line.isSame ? .green : .orange)
                 }
