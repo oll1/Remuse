@@ -94,7 +94,7 @@ Adds missing details and repairs two faults of MP4s made before December 25, 202
 - Movies without a year are not looked up, because a private video could have the same name. They still get a title and type, so don't drop folders with private videos.
 - Chapters are restored from the second chapter list in the MP4, so the MKV isn't needed.
 - Subtitles that come far too early after a gap of more than 35 minutes can't be repaired this way: convert the MKV again.
-- Every update of details or chapters adds a new index to the file, about 1 MB for an episode and 5 MB for a long 4K movie.
+- The first update can add a second index to the file: about 1 MB for an episode, and 25 MB for a 4K episode with Dolby TrueHD. Later updates use the space of old ones, so the file stays about the same size.
 
 ## Look into a file or compare two
 
@@ -297,6 +297,7 @@ Check what is listed before deleting it.
 | Track names are written to three fields | ffmpeg only fills `name`, which many players ignore, so both English tracks were called "eng". Apple's players use `titl`, players based on ffmpeg use `©nam`. ffmpeg first writes a long comment as a placeholder, so the index has room for the names and stays at the start of the file |
 | Audio names in existing MP4s are changed in place | Rewriting a 5 GB file on a network drive for one name is slow and riskier. If the new name doesn't fit, the wrong one is removed |
 | Details and chapters of finished MP4s are changed by adding a new index at the end | Nothing has to be rewritten, and the file works at any moment. The index is then no longer at the start, which only matters for simple web streaming |
+| The space of old indexes is used again after an update | Otherwise each update of a 4K episode with TrueHD would add about 23 MB. The new index is first added at the end and checked, then copied into the place of an old one, read back and switched on. Only then is the end cut off, so an interruption at any step leaves a working file. Only the space of old indexes is used, never other free room, and picture and sound are not moved |
 
 ### Info view and library
 

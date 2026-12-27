@@ -139,11 +139,17 @@ enum MP4Index {
         defer { try? file.close() }
         guard try endsCleanly(file) else { throw RemuxError("The structure of this MP4 is not supported.") }
         let (old, position) = try read(file)
+        // `tidy` was interrupted at its last step. The first index is the one that players use.
+        for spare in try places(file) ?? [] where spare.isIndex && spare.start != position {
+            try file.seek(toOffset: spare.start + 4)
+            try file.write(contentsOf: Data("free".utf8))
+            try file.synchronize()
+        }
         let end = try file.seekToEnd(), undo = Undo(index: position, size: end)
         let (extra, new) = try make(old, end)
         do {
             try file.seekToEnd()
-            try file.write(contentsOf: extra + new)
+            try file.write(contentsOf: extra + (resized(new).flatMap { resized(new, to: $0.count + spare) } ?? new))
             try file.synchronize()
             // From here on, players use the new index
             try file.seek(toOffset: position + 4)
@@ -154,5 +160,86 @@ enum MP4Index {
             throw error
         }
         return undo
+    }
+
+    // MARK: Unused space
+
+    /// Free room inside an index, so that the next one fits into its place
+    static let spare = 16 << 10
+
+    /// The index without its own free room at the end, or with exactly `size` bytes. Nil when that doesn't fit.
+    static func resized(_ index: Data, to size: Int? = nil) -> Data? {
+        guard let moov = boxes(index, 0..<index.count).first, moov.type == "moov", moov.body == 8 else { return nil }
+        var content = index[moov.body..<moov.end]
+        while let last = boxes(index, content.startIndex..<content.endIndex).last, last.type == "free", last.end == content.endIndex { content = index[content.startIndex..<last.start] }
+        let bare = box("moov", Data(content))
+        guard let size, size != bare.count else { return bare }
+        guard size >= bare.count + 8 else { return nil }
+        return box("moov", Data(content) + box("free", Data(count: size - bare.count - 8)))
+    }
+
+    private struct Place { let start: UInt64, size: UInt64; let isIndex: Bool, isOldIndex: Bool; var end: UInt64 { start + size } }
+    /// Nil when the last box has no fixed length
+    private static func places(_ file: FileHandle) throws -> [Place]? {
+        let end = try file.seekToEnd()
+        var at: UInt64 = 0, found: [Place] = []
+        while at < end {
+            try file.seek(toOffset: at)
+            guard let head = try file.read(upToCount: 16), head.count >= 8 else { return nil }
+            let short = UInt64(number(head, 0)), size = short == 1 && head.count == 16 ? UInt64(number(head, 8)) << 32 | UInt64(number(head, 12)) : short
+            guard size >= 8, size <= end - at else { return nil }
+            let type = head[4..<8]
+            // `replace` turns an index into free room by changing its type, so its content is still there
+            let isOld = type.elementsEqual("free".utf8) && short != 1 && head.count == 16 && head[12..<16].elementsEqual("mvhd".utf8)
+            found.append(Place(start: at, size: size, isIndex: type.elementsEqual("moov".utf8), isOldIndex: isOld))
+            at += size
+        }
+        return found
+    }
+
+    /// After `replace`: moves the index at the end into the place of old ones, and cuts off what is then unused.
+    /// The file works at any moment: the index at the end is only removed once the copy was read back and switched on.
+    /// Only the space of old indexes is used. Does nothing when the index doesn't fit there.
+    /// `stopAfter`: for tests, as if the Mac was switched off after that many steps
+    static func tidy(_ url: URL, stopAfter: Int = .max) throws {
+        let file = try FileHandle(forUpdating: url)
+        defer { try? file.close() }
+        guard let all = try places(file), let last = all.last, last.isIndex, all.count(where: \.isIndex) == 1 else { return }
+        // Neighbors count as one place
+        var runs: [(start: UInt64, end: UInt64)] = []
+        for p in all where p.isOldIndex {
+            if let r = runs.last, r.end == p.start { runs[runs.count - 1].end = p.end } else { runs.append((p.start, p.end)) }
+        }
+        let (index, position) = try read(file)
+        guard position == last.start, let bare = resized(index) else { return }
+        let needed = UInt64(bare.count)
+        guard let run = runs.first(where: { ($0.start + needed == $0.end || $0.start + needed + 8 <= $0.end) && $0.end - $0.start < 1 << 32 }) else { return }
+        // Before the last index, everything behind the new one is cut off. Elsewhere, all of the place is filled.
+        let room = run.end - run.start, isAtEnd = run.end == last.start, wanted = needed + UInt64(spare)
+        let size = isAtEnd && wanted + 8 <= room ? wanted : room
+        guard let new = resized(index, to: Int(size)) else { return }
+        let cut = isAtEnd ? run.start + size : runs.last.map { $0.end == last.start ? $0.start : last.start } ?? last.start
+
+        var steps = 0
+        func step(_ at: UInt64, _ data: Data) throws -> Bool {
+            guard steps < stopAfter else { return false }
+            steps += 1
+            try file.seek(toOffset: at)
+            try file.write(contentsOf: data)
+            try file.synchronize()
+            return true
+        }
+        // One free place, whose content doesn't matter
+        guard try step(run.start, bytes(UInt32(room))) else { return }
+        let rest = room > size ? bytes(UInt32(room - size)) + Data("free".utf8) : Data()
+        guard try step(run.start + 8, new.dropFirst(8) + rest) else { return }
+        try file.seek(toOffset: run.start + 8)
+        guard try file.read(upToCount: new.count - 8) == new.dropFirst(8) else { throw RemuxError("The new index could not be read back.") }
+        guard try step(run.start, bytes(UInt32(size))) else { return }
+        // Now there are two that are the same
+        guard try step(run.start + 4, Data("moov".utf8)) else { return }
+        guard steps < stopAfter else { return }
+        try file.truncate(atOffset: cut)
+        try file.synchronize()
     }
 }

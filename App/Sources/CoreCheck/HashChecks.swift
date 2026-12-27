@@ -29,6 +29,7 @@ func checkStoredHashes(_ output: URL, source: URL, in folder: URL) async throws 
     // Made with shasum -a 256
     check("id: right, and the same with a date", two.id == "4905ded4ccbe8784fbb956a88a3cad71f76eabdb7ca3c3307fd5d8353e793290" && later.id == two.id && ContentHash(video: a, audio: [b, a]).id == two.id && ContentHash(video: b, audio: [a, a]).id != two.id, two.id)
     checkMatching()
+    try await checkUnusedSpace(output, in: folder)
     try await checkMovedTracks(in: folder)
     check("hash: first version", ContentHash("v1 md5 video=\(a) audio=\(a),\(b)") == .init(kind: .md5, video: a, audio: [a, b]))
     // Made with xxhsum -H2
@@ -199,4 +200,51 @@ private func checkMovedTracks(in folder: URL) async throws {
     check("moved: damaged tag is no damaged picture", result == .new && ContentHash.isComplete(in: info) && ContentHash.completion(of: info).isEmpty, "\(result)")
     let report = try await FileReport.read(url)
     check("moved: damaged tag is shown", report.general.contains { $0.label == "Checksums" && $0.value.hasSuffix("but damaged") })
+}
+
+/// Updates don't make a file bigger each time
+private func checkUnusedSpace(_ output: URL, in folder: URL) async throws {
+    let fm = FileManager.default, mp4 = folder.appendingPathComponent("space.mp4")
+    try fm.copyItem(at: output, to: mp4)
+    func size(_ url: URL) -> Int64 { CopyCheck.Stamp(url)?.size ?? 0 }
+    func types(_ url: URL) throws -> [String] { let d = try Data(contentsOf: url); return MP4Index.boxes(d, 0..<d.count).map(\.type) }
+    let index = Int64(try MP4Index.read(FileHandle(forReadingFrom: mp4)).0.count), hash = await ContentHash.stored(in: mp4)
+    var sizes = [size(mp4)]
+    for n in 1...6 {
+        let info = try await Metadata.update(mp4, [.init(key: "genre", value: "Genre \(n)"), .init(key: "description", value: String(repeating: "Text ", count: n * 20))])
+        guard info.tags["genre"] == "Genre \(n)" else { throw RemuxError("Update \(n) failed") }
+        sizes.append(size(mp4))
+    }
+    let fits = try await hash?.check(mp4).allSatisfy(\.isSame), plays = try await AVURLAsset(url: mp4).load(.isPlayable), found = try types(mp4)
+    check("space: updates don't add up", sizes.last! <= sizes[0] + index + 2 * Int64(MP4Index.spare) && Set(sizes.suffix(4)).count == 1, "\(sizes) index \(index)")
+    check("space: file is still right", fits == true && plays && found.count { $0 == "moov" } == 1, "\(found)")
+
+    // As older versions left it: an index is added each time
+    func grow(_ url: URL, _ times: Int) throws { for n in 1...times { _ = try MP4Index.replace(in: url) { index, _ in (Data(), try Metadata.apply([.init(key: "genre", value: "Old \(n)")], to: index)) } } }
+    let old = folder.appendingPathComponent("space2.mp4")
+    try fm.copyItem(at: output, to: old)
+    try grow(old, 4)
+    let big = size(old), before = try await MediaInfo.read(old)
+    try MP4Index.tidy(old)
+    let after = try await MediaInfo.read(old), oldFits = try await hash?.check(old).allSatisfy(\.isSame)
+    check("space: old indexes are removed", size(old) < big - index * 2 && after.tags == before.tags && after.audio == before.audio && oldFits == true, "\(big) \(size(old)) \(index)")
+    let small = size(old)
+    try MP4Index.tidy(old)
+    check("space: nothing more to do", size(old) == small)
+
+    // Switched off after each step: the file has to work, and the next update as well
+    for n in 0...4 {
+        let url = folder.appendingPathComponent("space-\(n).mp4")
+        try fm.copyItem(at: output, to: url)
+        // The place at the start is too small, so the one at the end is used
+        _ = try await Metadata.update(url, [.init(key: "synopsis", value: String(repeating: "Long text ", count: 3000))])
+        try grow(url, 3)
+        let want = try await MediaInfo.read(url), indexes = n == 4 ? 2 : 1
+        try MP4Index.tidy(url, stopAfter: n)
+        let left = try types(url).count { $0 == "moov" }
+        let now = try await MediaInfo.read(url), fits = try await hash?.check(url).allSatisfy(\.isSame), plays = try await AVURLAsset(url: url).load(.isPlayable)
+        let next = try await Metadata.update(url, [.init(key: "genre", value: "Next")]), nextFits = try await hash?.check(url).allSatisfy(\.isSame)
+        let after = try types(url).count { $0 == "moov" }
+        check("space: stopped after step \(n)", left == indexes && after == 1 && now.tags == want.tags && now.audio == want.audio && fits == true && plays && next.tags["genre"] == "Next" && nextFits == true)
+    }
 }

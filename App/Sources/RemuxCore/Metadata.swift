@@ -122,6 +122,8 @@ public enum Metadata {
                 changes.allSatisfy({ plain(after.tags[$0.key]) == plain($0.value) }),
                 before.tags.allSatisfy({ tag in changes.contains { $0.key == tag.key } || after.tags[tag.key] == tag.value })
             else { throw RemuxError("The new index could not be read back.") }
+            // The file is fine without it, only bigger
+            await Task.detached { try? MP4Index.tidy(url) }.value
             return after
         } catch {
             try undo.run(url)
