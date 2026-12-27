@@ -12,6 +12,10 @@ public enum Library {
         public internal(set) var error: String?
         /// To see later whether the file was changed
         var stamp: String
+        /// An MKV that Remuse can turn into an MP4
+        var canConvert = false
+        /// Found by the damage check
+        public var damage: String?
         /// Made with "Only convert the first 60 seconds"
         let isTest: Bool
         public var id: URL { url }
@@ -48,6 +52,7 @@ public enum Library {
                 // Nil for files without sound, which can't be converted
                 let info = try? await MediaInfo.read(url), isFinished = Metadata.isSupported(url)
                 if let info { file.use(isFinished ? Metadata.corrected(Metadata.settings(of: info), by: info) : .suggested(for: info)) }
+                file.canConvert = info.map { $0.videoProblem == nil } == true && url.pathExtension.lowercased() == "mkv"
                 var report = try await reading
                 if isFinished, let info { report.repairs = await FileReport.repairs(of: info) }
                 // Which kind of second layer it is decides about the score
@@ -83,6 +88,17 @@ public enum Library {
         /// Other files with the same film or episode
         public internal(set) var others: [URL] = []
         public internal(set) var copy: Copy?
+        /// An MKV without an MP4 in the list. Only the best one, when there are several.
+        public internal(set) var needsMP4 = false
+        /// Another episode fits the length better
+        var hasWrongLength = false
+        public var isEpisode: Bool { file?.settings.kind == .tvShow }
+
+        /// Another name that fits the details of an MP4
+        public var renaming: Renaming? {
+            guard let file, file.report != nil, file.lastEpisode == file.settings.episode || file.settings.kind == .movie else { return nil }
+            return Renaming.suggestion(for: file.url, file.settings, isUnsure: hasWrongLength)
+        }
 
         public var picture: String { file?.report?.pictureText ?? "" }
         public var sound: String { file?.report?.soundText ?? "" }
@@ -117,13 +133,16 @@ public enum Library {
 
     // MARK: Which files belong together
 
+    static func withoutYear(_ series: String) -> (name: String, year: String) {
+        series.wholeMatch(of: #/(.+?) *\(((?:19|20)\d{2})\)/#).map { (String($0.1), String($0.2)) } ?? (series, "")
+    }
+
     /// The year only counts when there are several, because it is often left out
     private static func keys(_ files: [File]) -> [String] {
         let parts = files.map { file -> (name: String, year: String) in
             let s = file.settings, isShow = s.kind == .tvShow
-            let m = s.series.wholeMatch(of: #/(.+?) *\(((?:19|20)\d{2})\)/#)
-            let name = TMDB.simplified(isShow ? m.map { String($0.1) } ?? s.series : s.title)
-            return ((isShow ? "tv " : "movie ") + (name.isEmpty ? file.url.path : name), isShow ? m.map { String($0.2) } ?? "" : s.year)
+            let series = withoutYear(s.series), name = TMDB.simplified(isShow ? series.name : s.title)
+            return ((isShow ? "tv " : "movie ") + (name.isEmpty ? file.url.path : name), isShow ? series.year : s.year)
         }
         var years: [String: Set<String>] = [:]
         for part in parts where !part.year.isEmpty { years[part.name, default: []].insert(part.year) }
@@ -147,6 +166,7 @@ public enum Library {
             var row = Row(id: file.url.path, name: file.url.lastPathComponent, file: file)
             row.problems = file.report?.problems ?? []
             row.points = file.report.map { $0.score(FileReport.isDiscVideo($0, nil)).total } ?? -1
+            if let damage = file.damage { row.problems.insert(.init(text: damage, canBeFixed: false), at: 0) }
             if file.isTest { row.problems.insert(.init(text: "Only a test with the start of the video", canBeFixed: false), at: 0) }
             return row
         }
@@ -158,6 +178,7 @@ public enum Library {
                 guard let known = episodes[season] else { continue }
                 let found = EpisodeLengths.others(all.map { (files[$0].settings.episode, files[$0].report!.duration) }, minutes: known.mapValues(\.minutes))
                 for (i, numbers) in zip(all, found) where !numbers.isEmpty {
+                    rows[i].hasWrongLength = true
                     rows[i].problems.insert(.init(text: EpisodeLengths.text(numbers), canBeFixed: Metadata.isSupported(files[i].url)), at: 0)
                 }
             }
@@ -176,6 +197,14 @@ public enum Library {
                 }
                 let points = all.map { rows[$0].points }, best = points.max()!
                 for i in all { rows[i].copy = best - points.min()! <= 3 ? .equal : best - rows[i].points <= 3 ? .best : .worse(best: best) }
+            }
+        }
+
+        if isComplete {
+            for i in files.indices where files[i].canConvert && !files[i].isTest {
+                let others = rows.indices.filter { rows[i].others.contains(files[$0].url) }
+                let isFirst = !others.contains { files[$0].canConvert && (rows[$0].points, i) > (rows[i].points, $0) }
+                rows[i].needsMP4 = isFirst && !others.contains { Metadata.isSupported(files[$0].url) }
             }
         }
 
@@ -244,7 +273,7 @@ public enum Library {
         func count(_ n: Int, _ one: String, _ more: String) -> String? { n == 0 ? nil : "\(FileReport.number(n)) \(n == 1 ? one : more)" }
         return [
             count(files.count, "file", "files"), FileReport.size(files.reduce(0) { $0 + $1.bytes }), count(episodes, "missing episode", "missing episodes"), count(seasons, "missing season", "missing seasons"),
-            count(files.count { !$0.others.isEmpty }, "file with copies", "files with copies"), count(files.count { !$0.problems.isEmpty }, "worth a look", "worth a look"), count(files.count { $0.file?.error != nil }, "can't be read", "can't be read"),
+            count(files.count { !$0.others.isEmpty }, "file with copies", "files with copies"), count(files.count(where: \.needsMP4), "without an MP4", "without an MP4"), count(files.count { !$0.problems.isEmpty }, "worth a look", "worth a look"), count(files.count { $0.file?.error != nil }, "can't be read", "can't be read"),
         ].compactMap { $0 }.joined(separator: " · ")
     }
 

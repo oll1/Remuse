@@ -232,7 +232,7 @@ struct ItemView: View {
             HStack {
                 Label {
                     Text(EpisodeLengths.text(item.fittingEpisodes) + ".")
-                    Text("Compared with TMDB, which is not always right. Play the start to be sure." + (item.onlyUpdates ? " The file itself keeps its name." : "")).font(.caption).foregroundStyle(.secondary)
+                    Text("Compared with TMDB, which is not always right. Play the start to be sure." + (item.onlyUpdates ? " After the update, the file can be renamed as well." : "")).font(.caption).foregroundStyle(.secondary)
                 } icon: { Image(systemName: "lightbulb.fill").foregroundStyle(.orange) }
                 Spacer()
                 Button("Play") { NSWorkspace.shared.open(item.url) }
@@ -326,8 +326,12 @@ struct StatusBanner: View {
             .padding()
         case .updated(let url):
             HStack {
-                Label("File updated", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("File updated", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    if let new = item.renaming { Text("Matching name: \(new.file.to.lastPathComponent)").font(.callout).foregroundStyle(.secondary).lineLimit(2).help(new.file.to.lastPathComponent) }
+                }
                 Spacer()
+                if item.renaming != nil { Button("Rename") { model.rename(item) } }
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             }
             .padding()

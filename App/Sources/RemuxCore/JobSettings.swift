@@ -122,6 +122,12 @@ public struct JobSettings: Sendable, Equatable {
         return s
     }
 
+    /// "1080p" at the end of the name of an episode
+    static func quality(in name: String) -> String? {
+        let quality = splitQuality(name).quality
+        return quality.isEmpty ? nil : quality
+    }
+
     private static func trimmedName(_ t: Substring) -> String { t.trimmingCharacters(in: CharacterSet(charactersIn: " -–_([")) }
 
     /// "Rest" from " - Rest"; other text after the year or number is not part of the pattern

@@ -46,6 +46,7 @@ struct InfoView: View {
                     Button("Back to the List", systemImage: "list.bullet") { info.closeFiles() }.help("Back to the list of the folder")
                 }
                 if info.library.isOpen, info.files.isEmpty {
+                    LibraryActions(library: info.library)
                     Button("Copy List", systemImage: "doc.on.doc") { info.library.copyText() }.help("Copy the list as text, which can be pasted into a table").disabled(info.library.rows.isEmpty)
                     Button("Check Again", systemImage: "arrow.clockwise") { info.library.read() }.help("Look for new and changed files").disabled(info.library.step != nil)
                 }

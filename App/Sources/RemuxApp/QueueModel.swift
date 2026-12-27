@@ -41,6 +41,8 @@ final class QueueItem: Identifiable {
     var automaticSeries = ""
     /// Number of other episodes that got the series chosen here
     var sharedWith = 0
+    /// Offered after an update
+    var renaming: Renaming?
     /// Episodes that fit the length clearly better than the chosen one
     var fittingEpisodes: [Int] = []
     var hasWrongEpisode: Bool { state == .ready && !fittingEpisodes.isEmpty }
@@ -490,6 +492,38 @@ final class QueueModel {
         return details
     }
 
+    // MARK: Names of finished files
+
+    /// The file has another name now, for example after the library list renamed it
+    func renamed(_ file: Renaming.Move) {
+        guard let i = items.firstIndex(where: { $0.url.path == file.from.path }), !items[i].isWorking else { return }
+        let old = items[i], new = QueueItem(url: file.to.standardizedFileURL)
+        old.checkTask?.cancel()
+        old.lookUp?.cancel()
+        toRead.removeAll { $0.id == old.id }
+        items[i] = new
+        if selection == old.id { selection = new.id }
+        toRead.append(new)
+        Task { await startReaders() }
+    }
+
+    /// Another name that fits the details of an updated MP4
+    func findName(for item: QueueItem) async {
+        let (url, settings) = (item.url, item.settings)
+        item.renaming = await Task.detached { Renaming.suggestion(for: url, settings) }.value
+    }
+
+    func rename(_ item: QueueItem) {
+        guard let renaming = item.renaming, !item.isWorking else { return }
+        item.renaming = nil
+        Task {
+            let result = await Task.detached { Renaming.run([renaming]) }.value
+            guard let done = result.done.first else { item.state = .failed(result.errors.joined(separator: " ")); return }
+            await DamageCheck.shared.move([done.file] + done.others)
+            renamed(done.file)
+        }
+    }
+
     // MARK: Files with the number of another episode
 
     /// Lengths of the episodes, by series and season
@@ -728,6 +762,7 @@ final class QueueModel {
                 item.info = try await Metadata.update(item.url, item.tagChanges)
                 (item.stored, item.nameChanges, item.chapters, item.needsTrackNames) = (settings, [], nil, false)
                 item.state = .updated(item.url)
+                await findName(for: item)
             } catch { item.state = Task.isCancelled ? .ready : .failed(error.localizedDescription) }
             return
         }

@@ -20,6 +20,7 @@ struct LibraryView: View {
                 }
             }
         }
+        .sheet(isPresented: $library.isRenaming) { RenameView(library: library) }
     }
 
     private var header: some View {
@@ -43,8 +44,13 @@ struct LibraryView: View {
                         ProgressView(value: Double(library.done), total: Double(max(1, library.total))).frame(width: 160)
                         Text("\(library.done) of \(library.total) files read").monospacedDigit()
                     case .asking: ProgressView().controlSize(.small); Text("Asking TMDB for the episodes…")
+                    case .checking:
+                        ProgressView(value: library.progress.fraction).frame(width: 160)
+                        Text(library.progress.step + (library.progress.secondsLeft.map { " · \(formatDuration($0)) left" } ?? "")).monospacedDigit().fixedSize()
+                        Text(library.progress.detail).lineLimit(1).truncationMode(.middle)
+                    case .renaming: ProgressView().controlSize(.small); Text("Renaming…")
                     }
-                    Button("Stop") { library.stop() }
+                    if step != .renaming { Button("Stop") { library.stop() } }
                 }
                 .font(.callout).foregroundStyle(.secondary)
             } else if !library.rows.isEmpty {
@@ -85,6 +91,9 @@ struct LibraryView: View {
                     model.tab = .convert
                 }
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(files.map(\.url)) }
+                Divider()
+                Button("Quick Check for Damage") { library.checkDamage(full: false, only: ids) }.disabled(library.step != nil)
+                Button("Full Check for Damage") { library.checkDamage(full: true, only: ids) }.disabled(library.step != nil)
             }
         } primaryAction: { ids in
             if let url = library.rows.first(where: { ids.contains($0.id) && $0.file != nil })?.file?.url { model.info.show([url]) }
@@ -100,7 +109,8 @@ struct LibraryView: View {
                 if let text = row.copyText { Label(text, systemImage: "doc.on.doc").help(row.others.map(\.lastPathComponent).joined(separator: "\n")) }
                 ForEach(row.problems) { problem in
                     Label { Text(problem.text) } icon: {
-                        Image(systemName: problem.canBeFixed ? "wrench.adjustable" : "exclamationmark.circle").foregroundStyle(.orange)
+                        let isDamage = problem.text == file.damage
+                        Image(systemName: isDamage ? "xmark.octagon.fill" : problem.canBeFixed ? "wrench.adjustable" : "exclamationmark.circle").foregroundStyle(isDamage ? .red : .orange)
                     }
                 }
                 HStack {
@@ -108,6 +118,9 @@ struct LibraryView: View {
                     if let pair = library.toCompare([row.id]) { Button("Compare Copies") { model.info.show(pair) } }
                     if row.problems.contains(where: \.canBeFixed) {
                         Button("Fix in the Queue") { model.showInQueue(file.url) }.help("The points with a wrench can be repaired without converting again")
+                    }
+                    if let new = library.renamings.first(where: { $0.id == file.url }) {
+                        Button("Rename") { library.rename([new]) }.disabled(library.step != nil).help("New name: \(new.file.to.lastPathComponent)")
                     }
                     Button("Play") { NSWorkspace.shared.open(file.url) }
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file.url]) }
@@ -123,9 +136,70 @@ struct LibraryView: View {
     @ViewBuilder private func icon(_ row: Library.Row) -> some View {
         if row.missing > 0 { Image(systemName: "questionmark.square.dashed").foregroundStyle(Readable(color: .orange)).accessibilityLabel("Missing") }
         else if row.file?.error != nil { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Readable(color: .red)).accessibilityLabel("Can't be read") }
+        else if row.file?.damage != nil { Image(systemName: "xmark.octagon.fill").foregroundStyle(Readable(color: .red)).accessibilityLabel("Damaged") }
         else if row.file?.report == nil { Image(systemName: "clock").foregroundStyle(Readable(color: .secondary)).accessibilityLabel("Not read yet") }
         else if !row.others.isEmpty { Image(systemName: row.copy == .best ? "star.fill" : "doc.on.doc").foregroundStyle(Readable(color: row.copy == .best ? .green : .secondary)).accessibilityLabel(row.copyText ?? "") }
         else if !row.problems.isEmpty { Image(systemName: "exclamationmark.circle").foregroundStyle(Readable(color: .orange)).accessibilityLabel("Worth a look") }
         else { Image(systemName: "checkmark.circle").foregroundStyle(Readable(color: .green)).accessibilityLabel("Fine") }
+    }
+}
+
+/// Everything that can be done with the whole list
+struct LibraryActions: View {
+    @Bindable var library: LibraryModel
+
+    var body: some View {
+        let episodes = library.withoutMP4(episodes: true).count, movies = library.withoutMP4(episodes: false).count
+        Menu("Actions", systemImage: "ellipsis.circle") {
+            Button("Rename \(library.renamings.count) File\(library.renamings.count == 1 ? "" : "s") to Fit Their Details…") { library.isRenaming = true }.disabled(library.renamings.isEmpty)
+            if !library.renamed.isEmpty { Button("Undo the Last Renaming") { library.undoRenaming() } }
+            Divider()
+            Button("Add \(episodes) Episode\(episodes == 1 ? "" : "s") without an MP4 to the Queue") { library.convert(episodes: true) }.disabled(episodes == 0)
+            Button("Add \(movies) Movie\(movies == 1 ? "" : "s") without an MP4 to the Queue") { library.convert(episodes: false) }.disabled(movies == 0)
+            Divider()
+            Button("Quick Check for Damage") { library.checkDamage(full: false) }
+            Button("Full Check for Damage (reads everything)") { library.checkDamage(full: true) }
+        }
+        .help("Rename, convert or check the files of this list")
+        .disabled(library.step != nil || library.rows.isEmpty)
+    }
+}
+
+/// Old and new names, before anything is changed
+struct RenameView: View {
+    let library: LibraryModel
+    @State private var chosen: Set<URL> = []
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Rename Files").font(.headline)
+            Text("The new names come from the details inside the MP4s. Subtitles and pictures with the same name are renamed as well.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            List(library.renamings) { item in
+                Toggle(isOn: Binding { chosen.contains(item.id) } set: { on in if on { chosen.insert(item.id) } else { chosen.remove(item.id) } }) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.file.from.lastPathComponent).foregroundStyle(.secondary)
+                        Text(item.file.to.lastPathComponent)
+                        if !item.others.isEmpty { Text("and \(item.others.count) more file\(item.others.count == 1 ? "" : "s") with this name").font(.caption).foregroundStyle(.secondary) }
+                        if item.isUnsure { Label("Check this one: the details in the file may be the wrong ones.", systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange) }
+                    }
+                    .padding(.vertical, 3)
+                }
+            }
+            HStack {
+                Button(chosen.count == library.renamings.count ? "Select None" : "Select All") { chosen = chosen.count == library.renamings.count ? [] : Set(library.renamings.map(\.id)) }
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Rename \(chosen.count) File\(chosen.count == 1 ? "" : "s")") {
+                    let items = library.renamings.filter { chosen.contains($0.id) }
+                    dismiss()
+                    library.rename(items)
+                }
+                .keyboardShortcut(.defaultAction).disabled(chosen.isEmpty)
+            }
+        }
+        .padding()
+        .frame(width: 680, height: 460)
+        .onAppear { chosen = Set(library.renamings.filter { !$0.isUnsure }.map(\.id)) }
     }
 }

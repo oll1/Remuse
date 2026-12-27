@@ -6,7 +6,7 @@ import RemuxCore
 @MainActor @Observable
 final class LibraryModel {
     enum Filter: String, CaseIterable, Identifiable {
-        case all = "All", problems = "Worth a Look", copies = "Copies", missing = "Missing"
+        case all = "All", problems = "Worth a Look", copies = "Copies", missing = "Missing", withoutMP4 = "No MP4"
         var id: String { rawValue }
         func fits(_ row: Library.Row) -> Bool {
             switch self {
@@ -14,6 +14,7 @@ final class LibraryModel {
             case .problems: row.problemCount > 0
             case .copies: !row.others.isEmpty
             case .missing: row.missing > 0
+            case .withoutMP4: row.needsMP4
             }
         }
     }
@@ -24,7 +25,7 @@ final class LibraryModel {
     /// Files that were read, and all files
     private(set) var done = 0
     private(set) var total = 0
-    enum Step { case searching, reading, asking }
+    enum Step { case searching, reading, asking, checking, renaming }
     /// Nil when nothing is going on
     private(set) var step: Step?
     private(set) var note: String?
@@ -32,7 +33,16 @@ final class LibraryModel {
     var order = [KeyPathComparator(\Library.Row.order)]
     var selection: Set<Library.Row.ID> = []
 
+    /// MP4s whose name does not fit their details
+    private(set) var renamings: [Renaming] = []
+    var isRenaming = false
+    /// The last renaming, to undo it
+    private(set) var renamed: [Renaming] = []
+    /// While looking for damage
+    private(set) var progress = ConversionProgress(step: "")
+
     @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var episodes: [Library.Season: [Int: TMDB.Details]] = [:]
     @ObservationIgnored private var files: [Library.File] = []
     @ObservationIgnored private var waiting: [Int] = []
 
@@ -52,15 +62,17 @@ final class LibraryModel {
         task = nil
         (folders, files, rows, selection, step, note) = ([], [], [], [], nil, nil)
         (filter, done, total) = (.all, 0, 0)
+        (renamings, renamed, isRenaming, episodes) = ([], [], false, [:])
     }
 
     func stop() { task?.cancel() }
 
     /// Files that did not change are not read again
-    func read() {
+    func read(note: String? = nil) {
         task?.cancel()
+        renamings = []
         let folders = folders, known = Dictionary(files.map { ($0.url, $0) }) { a, _ in a }
-        (step, note, done, total) = (.searching, nil, 0, 0)
+        (step, self.note, done, total) = (.searching, note, 0, 0)
         task = Task {
             // Searching a folder on a network drive can take a while
             let urls = await Task.detached {
@@ -70,7 +82,7 @@ final class LibraryModel {
             guard !Task.isCancelled else { return ended(folders) }
             guard !urls.isEmpty else {
                 (files, rows, step) = ([], [], nil)
-                note = "There are no videos in this folder, or Remuse may not read it. macOS asks once for permission. It can be changed in System Settings, Privacy & Security, Files and Folders."
+                self.note = "There are no videos in this folder, or Remuse may not read it. macOS asks once for permission. It can be changed in System Settings, Privacy & Security, Files and Folders."
                 return
             }
             files = urls.map { known[$0] ?? Library.File($0) }
@@ -81,17 +93,22 @@ final class LibraryModel {
             _ = await (a, b, c)
             guard !Task.isCancelled else { return ended(folders) }
             step = .asking
-            let episodes = await askTMDB()
+            let found = await askTMDB()
             guard !Task.isCancelled else { return ended(folders) }
+            episodes = found
             rows = Library.rows(files, episodes: episodes)
             selection.formIntersection(rows.map(\.id))
+            // Looks into the folders again
+            let rows = rows, names = await Task.detached { rows.compactMap(\.renaming) }.value
+            guard !Task.isCancelled else { return ended(folders) }
+            renamings = names
             step = nil
         }
     }
 
     /// Stopped by hand, or replaced by another folder
     private func ended(_ old: [URL]) {
-        guard task?.isCancelled == true, folders == old else { return }
+        guard task?.isCancelled == true, folders == old, step != nil else { return }
         step = nil
         rows = Library.rows(files, isComplete: false)
         note = "Stopped. Missing episodes and copies are only shown when all files were read."
@@ -118,7 +135,7 @@ final class LibraryModel {
         let all = Library.series(files)
         guard !all.isEmpty else { return [:] }
         guard let key = Preferences.tmdbKey, let queue else {
-            note = "Without a TMDB key, only gaps between the episodes are shown as missing."
+            add("Without a TMDB key, only gaps between the episodes are shown as missing.")
             return [:]
         }
         var found: [Library.Season: [Int: TMDB.Details]] = [:], unknown: [String] = []
@@ -131,12 +148,108 @@ final class LibraryModel {
                 }
             } catch {
                 if Task.isCancelled { return [:] }
-                note = "\(error.localizedDescription) Only gaps between the episodes are shown as missing."
+                add("\(error.localizedDescription) Only gaps between the episodes are shown as missing.")
                 return found
             }
         }
-        if !unknown.isEmpty { note = "Not clearly found on TMDB, so only gaps are shown as missing: \(unknown.prefix(5).joined(separator: ", "))\(unknown.count > 5 ? " and \(unknown.count - 5) more" : "")." }
+        if !unknown.isEmpty { add("Not clearly found on TMDB, so only gaps are shown as missing: \(unknown.prefix(5).joined(separator: ", "))\(unknown.count > 5 ? " and \(unknown.count - 5) more" : "").") }
         return found
+    }
+
+    private func add(_ text: String) { note = [note, text].compactMap { $0 }.joined(separator: "\n") }
+
+    // MARK: Actions
+
+    /// Adds them to the queue, where they can be checked before starting
+    func convert(episodes: Bool) {
+        guard let queue else { return }
+        queue.add(withoutMP4(episodes: episodes).compactMap(\.file?.url))
+        queue.tab = .convert
+    }
+    func withoutMP4(episodes: Bool) -> [Library.Row] { rows.filter { $0.needsMP4 && $0.isEpisode == episodes } }
+
+    func rename(_ chosen: [Renaming]) { move(chosen, isUndo: false) }
+    func undoRenaming() { move(renamed.reversed().map(\.reversed), isUndo: true) }
+    private func move(_ all: [Renaming], isUndo: Bool) {
+        guard step == nil, !all.isEmpty else { return }
+        // Not a file that is being converted or updated right now
+        let busy = Set(queue?.items.filter(\.isWorking).map(\.url.path) ?? []), free = all.filter { !busy.contains($0.file.from.path) }
+        (step, note) = (.renaming, nil)
+        // Not stopped halfway
+        Task {
+            let result = await Task.detached { Renaming.run(free) }.value
+            await DamageCheck.shared.move(result.done.flatMap { [$0.file] + $0.others })
+            for item in result.done { queue?.renamed(item.file) }
+            renamed = isUndo ? [] : result.done
+            let errors = result.errors + (free.count < all.count ? ["\(all.count - free.count) left out, because the queue is working on them."] : [])
+            step = nil
+            guard isOpen else { return }
+            read(note: (["\(result.done.count) file\(result.done.count == 1 ? "" : "s") renamed."] + errors).joined(separator: "\n"))
+        }
+    }
+
+    /// Completely checked files are left out for this long, so that a stopped check goes on where it was
+    static let pause = 14
+    /// Reads samples or everything, and compares it with the last time
+    func checkDamage(full: Bool, only ids: Set<Library.Row.ID>? = nil) {
+        guard step == nil else { return }
+        let folders = folders
+        var urls = rows.filter { ids?.contains($0.id) ?? true }.compactMap(\.file?.url)
+        (step, note, progress) = (.checking, nil, .init(step: "Starting"))
+        task = Task {
+            let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Checking files")
+            defer { ProcessInfo.processInfo.endActivity(activity) }
+            await Notifications.allow()
+            var recent = 0
+            if full, ids == nil {
+                let checked = await DamageCheck.shared.checked(urls, since: .now - Double(Self.pause) * 86400)
+                recent = checked.count
+                urls = await DamageCheck.shared.sorted(urls.filter { !checked.contains($0) })
+            }
+            let sizes = urls.map { url in Double(rows.first { $0.file?.url == url }?.bytes ?? 0) }
+            let work = full ? sizes : sizes.map { _ in 1 }, all = max(1, work.reduce(0, +)), start = Date.now
+            var before = 0.0, counts: [DamageCheck.Result: Int] = [:], failed: [String] = []
+            for (n, url) in urls.enumerated() where !Task.isCancelled {
+                let done = before, name = url.lastPathComponent
+                @MainActor func show(_ now: Double) {
+                    guard step == .checking else { return }
+                    let fraction = (done + now) / all, time = Date.now.timeIntervalSince(start)
+                    progress = .init(step: "\(n + 1) of \(urls.count)", detail: name, fraction: fraction, secondsLeft: time > 5 && fraction > 0.001 ? time * (1 - fraction) / fraction : nil)
+                }
+                show(0)
+                do {
+                    let result = try await DamageCheck.shared.check(url, full: full) { bytes in
+                        if full { Task { @MainActor in if done == before { show(Double(bytes)) } } }
+                    }
+                    counts[result, default: 0] += 1
+                    mark(url, result == .damaged ? "Damaged: the content changed since the last check, although nobody edited the file" : nil)
+                } catch {
+                    if Task.isCancelled { break }
+                    failed.append(name)
+                    mark(url, "Could not be read for the damage check: \(error.localizedDescription)")
+                }
+                before += work[n]
+            }
+            await DamageCheck.shared.save()
+            // Closed or replaced by another folder
+            guard self.folders == folders, step == .checking else { return }
+            step = nil
+            let parts = [(DamageCheck.Result.damaged, "damaged"), (.same, "unchanged"), (.changed, "edited since the last check"), (.new, "checked for the first time")]
+            var text = parts.compactMap { result, word in counts[result].map { "\($0) \(word)" } }
+            if !failed.isEmpty { text.append("\(failed.count) could not be read") }
+            if recent > 0 { text.append("\(recent) left out, because they were completely checked in the last \(Self.pause) days") }
+            let summary = text.isEmpty ? "Nothing was checked" : text.joined(separator: ", ")
+            note = (Task.isCancelled ? "Stopped. " : "") + (full ? "Full check: " : "Quick check: ") + summary + "."
+            let bad = (counts[.damaged] ?? 0) + failed.count
+            if bad > 0 { filter = .problems }
+            if !Task.isCancelled { Notifications.send(bad > 0 ? "Files with problems found" : "Files checked", summary) }
+        }
+    }
+
+    private func mark(_ url: URL, _ text: String?) {
+        guard let i = files.firstIndex(where: { $0.url == url }), files[i].damage != text else { return }
+        files[i].damage = text
+        rows = Library.rows(files, episodes: episodes)
     }
 
     /// The file itself, or two to compare. With a single one, its first copy.

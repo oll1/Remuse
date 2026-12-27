@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Decides whether files on other drives are worked on in place or on this Mac first
@@ -37,6 +38,25 @@ enum Drive {
         guard size > 0, let memory = mmap(nil, size, PROT_READ, MAP_SHARED, handle, 0), memory != MAP_FAILED else { return }
         msync(memory, size, MS_INVALIDATE)
         munmap(memory, size)
+    }
+
+    /// SHA-256 of the whole file, read from its drive. `read` gets the number of bytes a few times per second.
+    static func checksum(of file: URL, read: (Int64) -> Void) throws -> Data {
+        forget(file)
+        let input = try FileHandle(forReadingFrom: file)
+        defer { try? input.close() }
+        _ = fcntl(input.fileDescriptor, F_NOCACHE, 1)
+        var hash = SHA256(), done: Int64 = 0, shown = Date.distantPast
+        while try autoreleasepool(invoking: {
+            guard let data = try input.read(upToCount: 8 << 20), !data.isEmpty else { return false }
+            hash.update(data: data)
+            done += Int64(data.count)
+            return true
+        }) {
+            try Task.checkCancellation()
+            if Date().timeIntervalSince(shown) > 0.25 { shown = Date(); read(done) }
+        }
+        return Data(hash.finalize())
     }
 
     /// Compares 16 parts of a file and its copy, read from the drives. Reading everything back from a slow drive takes too long.

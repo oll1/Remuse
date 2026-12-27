@@ -50,9 +50,18 @@ How to run, check and repair Remuse, and why it works the way it does. Features 
 - With a TMDB key, all episodes that were already broadcast count. Without one, or when the series is not clearly found, only gaps up to the highest number are missing.
 - An MKV and its MP4 also count as copies.
 
+The "…" menu at the top works on the whole list:
+
+- **Rename Files to Fit Their Details** shows all old and new names first. Only MP4s are renamed, because their details are inside. Files with the same name next to them, such as subtitles, are renamed too. No file is ever replaced, and "Undo the Last Renaming" works until the list is closed. Files stay in their folder, also when the season changed.
+- **Add … without an MP4 to the Queue** adds MKVs that have no MP4 in this list. Of several copies, only the best one is added. If your MP4s are in another folder, choose both folders together. Nothing starts by itself.
+- **Quick Check for Damage** reads 16 MB from 64 places of each file. It finds files that were cut off or damaged in larger areas, but not a single wrong bit.
+- **Full Check for Damage** reads everything and finds every change. A network drive with 110 MB/s needs about 2.5 hours per TB. It can be stopped at any time: files that were completely checked in the last 14 days are left out the next time. Right-click files to check only these.
+
+The first check only remembers the files. From then on, a file with other content but the same size and date is reported as damaged. Then restore it from a backup or convert it again. The checksums are only on this Mac, in `~/Library/Application Support/Remuse/Checksums.json`. If your NAS uses Btrfs or ZFS, its own "scrub" does the same without the network.
+
 ## A file seems to have the wrong episode number
 
-The queue says "The length fits episode 2 better" when TMDB has a clearly better match. It is only a hint: press Play and watch the start. "Use 2" sets the number and gets the title, description and date of that episode. A finished MP4 is then updated with Start, but keeps its file name: rename it in Finder.
+The queue says "The length fits episode 2 better" when TMDB has a clearly better match. It is only a hint: press Play and watch the start. "Use 2" sets the number and gets the title, description and date of that episode. A finished MP4 is then updated with Start, and "Rename" gives it the matching name.
 
 ## Convert a series
 
@@ -245,6 +254,8 @@ Check what is listed before deleting it.
 | TMDB is always asked for the whole season, also for a single episode | It is one request either way, and the lengths of the other episodes show whether the number is right. The answer is kept until the queue is cleared or the app quits, not on disk, because titles and descriptions are often added later |
 | A file with the number of another episode is only marked, also when it is a finished MP4 | A wrong number in a file name is rarer than on a disc, so the check is stricter: the length has to be more than 3 minutes off, and another episode has to fit within 1.5. With three or more files, it takes into account that TMDB can be off by the same amount for the whole season. Nothing is shown when more than three episodes would fit |
 | Missing episodes are only listed for seasons that are in the folder, and for seasons between them | Someone may only want to keep some of the seasons. Specials (season 0) and episodes that were not broadcast yet are never missing |
+| The damage check has a quick and a full version | No checksum can say anything about bytes that were not read. Samples are enough for files that were cut off, only reading everything finds single wrong bits |
+| A file with another date is "edited", not damaged | Updating the details of an MP4 also changes its content. Damage on a drive does not change the date |
 | Copies are files with the same series and episode, or the same film and year | Up to 3 points apart they count as equal, like in the comparison. The app never deletes a copy |
 | Episode numbers from the lengths are only suggested | TMDB has whole minutes entered by volunteers, and a wrong number would end up in the file name. Titles that all fit to the minute decide. Otherwise the app compares the differences between episodes, so entries that are all off by the same amount still work. It says so when episodes are too similar |
 | Title suggestions from TMDB, not IMDb | TMDB offers a free API key |

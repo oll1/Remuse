@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 /// Reads a finished MP4 back from another drive and compares all of it with what was written there
@@ -26,25 +25,10 @@ public struct CopyCheck: Sendable, Equatable {
         let reading = Task.detached { () throws -> Bool in
             guard let found = Stamp(file) else { throw RemuxError("\(file.lastPathComponent) was not found. Is the network drive connected?") }
             guard found.size == size else { return false }
-            Drive.forget(file)
-            let input = try FileHandle(forReadingFrom: file)
-            defer { try? input.close() }
-            _ = fcntl(input.fileDescriptor, F_NOCACHE, 1)
-            var hash = SHA256(), done = 0.0, shown = Date.distantPast
-            while try autoreleasepool(invoking: {
-                guard let data = try input.read(upToCount: 8 << 20), !data.isEmpty else { return false }
-                hash.update(data: data)
-                done += Double(data.count)
-                return true
-            }) {
-                try Task.checkCancellation()
-                if Date().timeIntervalSince(shown) > 0.25 {
-                    shown = Date()
-                    let rate = done / 1e6 / max(0.001, shown.timeIntervalSince(start)), total = Double(size)
-                    report(.timed("Checking the copy", String(format: "%.2f of %.2f GB · %.0f MB/s", done / 1e9, total / 1e9, rate), done / max(1, total), since: start))
-                }
-            }
-            return Data(hash.finalize()) == checksum
+            return try Drive.checksum(of: file) { bytes in
+                let done = Double(bytes), rate = done / 1e6 / max(0.001, Date().timeIntervalSince(start)), total = Double(size)
+                report(.timed("Checking the copy", String(format: "%.2f of %.2f GB · %.0f MB/s", done / 1e9, total / 1e9, rate), done / max(1, total), since: start))
+            } == checksum
         }
         let isSame = try await withTaskCancellationHandler { try await reading.value } onCancel: { reading.cancel() }
         try Task.checkCancellation()

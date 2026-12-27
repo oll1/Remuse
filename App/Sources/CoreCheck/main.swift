@@ -476,6 +476,105 @@ do {
     check("suggestion as text", EpisodeLengths.text([2]) == "The length fits episode 2 better" && EpisodeLengths.text([2, 5]) == "The length fits episodes 2 or 5 better")
 }
 
+// MARK: Names of finished files
+print("Renaming")
+do {
+    func s(_ series: String, _ season: Int, _ episode: Int, _ title: String = "") -> JobSettings {
+        var s = JobSettings()
+        (s.kind, s.series, s.season, s.episode, s.episodeTitle) = (.tvShow, series, season, episode, title)
+        return s
+    }
+    func n(_ name: String, _ s: JobSettings) -> String? { Renaming.name(for: URL(fileURLWithPath: "/x/\(name)"), s) }
+    var film = JobSettings()
+    (film.title, film.year) = ("Suzume", "2022")
+    for (name, settings, expected) in [
+        ("A - S03E01 - Old.mp4", s("A", 3, 2, "New"), "A - S03E02 - New"), ("A - S03E02 - New.mp4", s("A", 3, 2, "New"), nil), ("A (2011) - S01E01.mp4", s("A", 1, 1, "Pilot"), "A (2011) - S01E01 - Pilot"),
+        ("A - S01E01 - Old - 1080p.mp4", s("A (2011)", 1, 1, "New"), "A - S01E01 - New - 1080p"), ("A - S01E01 - What If.mp4", s("A", 1, 1, "What/If?"), nil), ("A - S01E01.mkv", s("A", 1, 2), nil),
+        ("A - S01E01 (test 60 s).mp4", s("A", 1, 2), nil), ("title_t00.mp4", film, "Suzume (2022)"), ("Suzume (2022).mp4", film, nil), ("A - S01E01.mp4", s("", 1, 2), nil),
+    ] as [(String, JobSettings, String?)] { check("name for \(name)", n(name, settings) == expected, n(name, settings) ?? "nil") }
+
+    let folder = file("names")
+    try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+    func at(_ name: String) -> URL { folder.appendingPathComponent(name) }
+    func put(_ names: String...) throws { for n in names { try Data(n.utf8).write(to: at(n)) } }
+    func text(_ name: String) -> String? { try? String(contentsOf: at(name), encoding: .utf8) }
+    try put("A - S01E01.mp4", "A - S01E01.en.srt", "A - S01E02.mp4", "A - S01E02.en.srt", "A - S01E03.mp4", "A - S01E04.mp4", "A - S01E04.mkv", "A - S01E04.srt", "b - S01E01.mp4")
+    let swap = [Renaming.suggestion(for: at("A - S01E01.mp4"), s("A", 1, 2))!, Renaming.suggestion(for: at("A - S01E02.mp4"), s("A", 1, 1))!]
+    check("subtitles belong to it", swap[0].others.map(\.to.lastPathComponent) == ["A - S01E02.en.srt"], "\(swap[0].others)")
+    let swapped = Renaming.run(swap)
+    check("two files swap their names", swapped.errors.isEmpty && swapped.done.count == 2 && text("A - S01E01.mp4") == "A - S01E02.mp4" && text("A - S01E02.mp4") == "A - S01E01.mp4" && text("A - S01E02.en.srt") == "A - S01E01.en.srt" && text("A - S01E01.en.srt") == "A - S01E02.en.srt", "\(swapped)")
+    let back = Renaming.run(swapped.done.reversed().map(\.reversed))
+    check("renaming is undone", back.errors.isEmpty && ["A - S01E01.mp4", "A - S01E01.en.srt", "A - S01E02.mp4", "A - S01E02.en.srt"].allSatisfy { text($0) == $0 }, "\(back)")
+    let taken = Renaming.run([Renaming.suggestion(for: at("A - S01E03.mp4"), s("A", 1, 1))!])
+    check("no file is replaced", taken.done.isEmpty && taken.errors.count == 1 && text("A - S01E01.mp4") == "A - S01E01.mp4" && text("A - S01E03.mp4") == "A - S01E03.mp4")
+    // A chain: 1 to 2, 2 to 3, 3 is taken by a file that stays
+    let chain = Renaming.run([Renaming.suggestion(for: at("A - S01E01.mp4"), s("A", 1, 2))!, Renaming.suggestion(for: at("A - S01E02.mp4"), s("A", 1, 3))!])
+    check("a chain that is blocked", chain.done.isEmpty && chain.errors.count == 2 && text("A - S01E01.mp4") == "A - S01E01.mp4" && text("A - S01E02.mp4") == "A - S01E02.mp4", "\(chain)")
+    let circle = Renaming.run([(1, 2), (2, 3), (3, 1)].map { Renaming.suggestion(for: at("A - S01E0\($0.0).mp4"), s("A", 1, $0.1))! })
+    check("three files in a circle", circle.errors.isEmpty && text("A - S01E01.mp4") == "A - S01E03.mp4" && text("A - S01E02.mp4") == "A - S01E01.mp4" && text("A - S01E03.mp4") == "A - S01E02.mp4" && text("A - S01E03.en.srt") == "A - S01E02.en.srt", "\(circle)")
+    check("subtitles of another video stay", Renaming.suggestion(for: at("A - S01E04.mp4"), s("A", 1, 5))!.others.isEmpty)
+    let upper = Renaming.run([Renaming(file: .init(from: at("b - S01E01.mp4"), to: at("B - S01E01.mp4")), others: [], isUnsure: false)])
+    check("only upper case", try upper.errors.isEmpty && fm.contentsOfDirectory(atPath: folder.path).contains("B - S01E01.mp4"), "\(upper)")
+    check("nothing is left aside", try fm.contentsOfDirectory(atPath: folder.path).allSatisfy { !$0.hasSuffix(".renaming") })
+    check("a film with another title is unsure", Renaming.suggestion(for: at("title_t00.mp4"), film)!.isUnsure && !swap[0].isUnsure)
+}
+
+// MARK: Damaged files
+print("Damage")
+do {
+    let video = file("big.bin"), saved = file("sums.json"), size = 40 << 20
+    try Data((0..<size).map { UInt8(truncatingIfNeeded: $0 &* 31 >> 7) }).write(to: video)
+    let day = Date(timeIntervalSince1970: 1_700_000_000)
+    func touch(_ date: Date) throws { try fm.setAttributes([.modificationDate: date], ofItemAtPath: video.path) }
+    /// Changes one byte without changing the date
+    func flip(_ place: Int) throws {
+        let date = try fm.attributesOfItem(atPath: video.path)[.modificationDate] as! Date
+        let handle = try FileHandle(forUpdating: video)
+        try handle.seek(toOffset: UInt64(place))
+        let byte = try handle.read(upToCount: 1)![0]
+        try handle.seek(toOffset: UInt64(place))
+        try handle.write(contentsOf: Data([byte ^ 1]))
+        try handle.close()
+        try touch(date)
+    }
+    try touch(day)
+    var sums = DamageCheck(saved)
+    check("damage: first time", try await sums.check(video, full: false) == .new)
+    check("damage: unchanged, first full check", try await sums.check(video, full: true) == .same)
+    // Read again from the disk
+    await sums.save()
+    sums = DamageCheck(saved)
+    check("damage: still known", try await sums.check(video, full: true) == .same)
+    let between = 300 << 10  // not in one of the samples
+    try flip(between)
+    let quick = try await sums.check(video, full: false), all = try await sums.check(video, full: true)
+    check("damage: one byte is only found by the full check", quick == .same && all == .damaged, "\(quick) \(all)")
+    check("damage: found again", try await sums.check(video, full: true) == .damaged)
+    try flip(between)
+    check("damage: repaired", try await sums.check(video, full: true) == .same)
+    try flip(size - 5)
+    check("damage: found by the quick check", try await sums.check(video, full: false) == .damaged)
+    try flip(size - 5)
+    try flip(9)
+    try touch(day + 100)
+    check("damage: an edited file is only changed", try await sums.check(video, full: true) == .changed)
+    check("damage: known from now on", try await sums.check(video, full: true) == .same)
+    let recent = await sums.checked([video], since: .now - 60), old = await sums.checked([video], since: .now + 60)
+    check("damage: recently checked", recent == [video] && old.isEmpty)
+    let order = await sums.sorted([video, file("never.mkv")]).map(\.lastPathComponent)
+    check("damage: unchecked files first", order == ["never.mkv", "big.bin"], "\(order)")
+    let moved = file("moved.bin")
+    try fm.moveItem(at: video, to: moved)
+    await sums.move([.init(from: video, to: moved)])
+    check("damage: renamed file is known", try await sums.check(moved, full: true) == .same)
+    try fm.setAttributes([.modificationDate: day], ofItemAtPath: moved.path)
+    let handle = try FileHandle(forWritingTo: moved)
+    try handle.truncate(atOffset: 1000)
+    try handle.close()
+    check("damage: cut off", try await sums.check(moved, full: false) == .changed)
+    await fails("damage: no file", containing: "not found") { _ = try await sums.check(file("never.mkv"), full: false) }
+}
+
 // MARK: Installed programs
 print("Programs")
 do {
@@ -833,6 +932,14 @@ do {
     for (name, last) in [("A - S01E01E02.mkv", 2), ("A - S01E01-E03.mkv", 3), ("A - S01E01-02.mkv", 2), ("A - S01E01 - 1080p.mkv", 1), ("A - S01E01-1080p.mkv", 1), ("A - S01E01 - 24.mkv", 1)] {
         check("library: \(name)", Library.File(URL(fileURLWithPath: "/x/\(name)")).lastEpisode == last, "\(Library.File(URL(fileURLWithPath: "/x/\(name)")).lastEpisode)")
     }
+    // Without an MP4
+    var a = try video("X - S01E01.mkv"), b = try video("X - S01E01 - 1080p.mkv", height: 1080), c = try video("X - S01E02.mkv"), d = try video("Y (2020).mkv"), e = try video("X - S01E03.mkv")
+    (a.canConvert, b.canConvert, c.canConvert, d.canConvert) = (true, true, true, true)
+    let open = try Library.rows([a, b, c, video("X - S01E02.mp4"), d, e]).filter(\.needsMP4)
+    check("library: without an MP4", open.map(\.name) == ["Y (2020).mkv", "X - S01E01.mkv"] && open.map(\.isEpisode) == [false, true], "\(open.map(\.name))")
+    e.damage = "Damaged"
+    check("library: damaged file", Library.rows([e]).last?.problems.first?.text == "Damaged")
+
     let silent = file("silent.mkv")
     try await ProcessRunner.run(Tools.locate("ffmpeg"), ["-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=24:duration=1", "-c:v", "libx264", silent.path]) { _ in }
     let noSound = await Library.File.read(silent)
