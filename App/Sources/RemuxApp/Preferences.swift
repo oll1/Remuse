@@ -33,6 +33,11 @@ enum Preferences {
         set { UserDefaults.standard.set(newValue, forKey: "saveNextToOriginal") }
     }
 
+    static var addsPoster: Bool {
+        get { UserDefaults.standard.bool(forKey: "addsPoster") }
+        set { UserDefaults.standard.set(newValue, forKey: "addsPoster") }
+    }
+
     static var useSeasonFolders: Bool {
         get { UserDefaults.standard.object(forKey: "useSeasonFolders") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "useSeasonFolders") }

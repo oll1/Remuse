@@ -33,7 +33,7 @@ Drop in MKV files or a folder (subfolders are included), check the title and tra
 - **Rip Blu-rays and DVDs** with [MakeMKV](https://www.makemkv.com): switch to the Rip view and insert a disc. Its titles are read, and the movie or episodes are preselected. The lengths from TMDB help to check the episode numbers. Choose the title, press Rip, and series are converted to MP4 right afterwards. Movies stay MKV.
 - **Info:** the third view shows what is inside a file: video, HDR, Dolby Vision, audio, subtitles, details and chapters. Drop two files, such as an MKV and its MP4, to compare them. Differences are marked, and a score from 0 to 100 helps to decide which one to keep. It also shows signs of re-encoding, and whether the file plays on Apple devices. "Measure Dolby Vision Layers" reads the whole file and shows how big the second layer is.
   - "Compare Every Frame" checks whether picture and sound of two files are bit-identical.
-  - "Picture" shows the same frame of both files, side by side or split, with zoom.
+  - "Picture" shows the same frame of both files, side by side or split, with zoom. The view can be saved as a PNG with the names of both files above it.
   - "Worth a look" lists what is missing or odd, such as subtitles, chapters or a wrong default track. Remuse can fix some of it.
   - The whole report can be copied as text.
   - Drop a folder, such as a series on a network drive, to get a list of all videos with score, HDR type, sound and problems. It also shows missing episodes, and which copy is better when a film or episode is there twice. From there you can rename MP4s to fit their details, add everything without an MP4 to the queue, and check files for damage.
@@ -42,7 +42,7 @@ Drop in MKV files or a folder (subfolders are included), check the title and tra
 - **Audio:** the best English track is chosen: lossless first, then the most channels. A rip only contains this one, unless you choose more languages.
 - **Touch Bar:** shows the queue, the progress and a Start/Stop button while the app is in front.
 - **Choosing a series** for one episode also uses it for all other episodes of that series in the queue.
-- **Title suggestions, episode titles, descriptions, dates, genres and networks** come from TMDB and need a free [API key](https://www.themoviedb.org/settings/api), entered in the app's settings. Titles from file names, names of discs and titles you type are then sent to TMDB.
+- **Title suggestions, episode titles, descriptions, dates, genres, networks and posters (optional)** come from TMDB and need a free [API key](https://www.themoviedb.org/settings/api), entered in the app's settings. Titles from file names, names of discs and titles you type are then sent to TMDB.
 - **Seasons:** set up the first episode, then use "Continue Series" to number all files below it.
 - **Subtitle editor (optional):** "Check Subtitles" reads the subtitles twice and shows each picture next to its text. Lines that were read differently are marked. Corrections are saved and used for the MP4. Corrected names are suggested again in the other episodes of the series.
 - **Save in the same folder as the original** puts each MP4 next to its source file, also on network drives.

@@ -64,6 +64,7 @@ struct ItemView: View {
         Section("Changes") {
             ForEach(item.nameChanges, id: \.track) { LabeledContent("Audio name", value: "\($0.old) → \($0.new)") }
             if item.needsTrackNames { LabeledContent("Track names", value: "will be shown in more players") }
+            if item.needsPoster { LabeledContent("Poster", value: "will be added") }
             if let chapters = item.chapters { LabeledContent("Chapters", value: "all \(chapters.count) are restored") }
             ForEach(item.tagChanges.filter { $0.key != "synopsis" }) { change in
                 LabeledContent(change.label) { Text(change.text).lineLimit(2) }
@@ -257,6 +258,30 @@ struct ItemView: View {
         }
     }
 
+    private var poster: some View {
+        Toggle(isOn: Binding { model.addsPoster } set: { model.addsPoster = $0 }) {
+            HStack(alignment: .top, spacing: 10) {
+                if model.addsPoster, !posterIsKept, let url = Poster.url(item.found?.poster ?? "", width: 185) {
+                    AsyncImage(url: url) { $0.resizable().scaledToFit() } placeholder: { Color.secondary.opacity(0.15) }
+                        .frame(width: 60, height: 90).clipShape(RoundedRectangle(cornerRadius: 4)).accessibilityLabel("Poster")
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Add the poster")
+                    Text(posterNote).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+    private var posterIsKept: Bool { item.onlyUpdates && item.info?.hasCover == true }
+    private var posterNote: String {
+        let normal = "The picture of the \(item.settings.kind == .movie ? "movie" : "series") from TMDB. Applies to all files."
+        guard model.addsPoster else { return normal }
+        if posterIsKept { return "This file already has a picture, which is kept. Applies to all files." }
+        if Preferences.tmdbKey == nil { return "Needs a TMDB key, which can be entered in the settings." }
+        if item.isLookingUp { return "Looking for the poster…" }
+        return item.found?.poster.isEmpty == false ? normal : "No poster was found on TMDB for this file."
+    }
+
     @ViewBuilder private var details: some View {
         TextField("Description", text: $item.settings.description, prompt: Text("optional"), axis: .vertical).lineLimit(1...4)
         if item.settings.description.isEmpty, let message = item.lookUpMessage {
@@ -265,6 +290,7 @@ struct ItemView: View {
         TextField(item.settings.kind == .movie ? "Release date" : "First broadcast", text: $item.settings.date, prompt: Text("optional, e.g. 2015-01-31"))
         TextField("Genre", text: $item.settings.genre, prompt: Text("optional"))
         if item.settings.kind == .tvShow { TextField("Network", text: $item.settings.network, prompt: Text("optional")) }
+        poster
     }
 }
 
@@ -316,6 +342,7 @@ struct StatusBanner: View {
                         .foregroundStyle(quality.isDifferent ? .orange : quality.isIdentical ? .green : .secondary)
                         .font(.callout)
                     check
+                    if let error = item.posterError { Text("Without the poster: \(error)").font(.callout).foregroundStyle(.orange) }
                     if let text = result.original.text { Text(text).font(.callout).foregroundStyle(.secondary) }
                 }
                 Spacer()

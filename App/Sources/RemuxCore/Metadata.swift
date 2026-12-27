@@ -95,21 +95,21 @@ public enum Metadata {
 
     /// Corrects names, chapters and tags. Video, audio and subtitles are neither moved nor changed.
     /// Returns the file as it is now.
-    public static func update(_ url: URL, _ changes: [Change]) async throws -> MediaInfo {
+    public static func update(_ url: URL, _ changes: [Change], poster: Poster? = nil) async throws -> MediaInfo {
         _ = try await AudioNames.fix(MediaInfo.read(url))
         let before = try await MediaInfo.read(url), chapters = await ChapterRepair.needed(for: url) != nil, names = await TrackNames.areMissing(in: url)
-        guard chapters || names || !changes.isEmpty else { return before }
+        guard chapters || names || !changes.isEmpty || poster != nil else { return before }
         let undo = try await Task.detached {
             try MP4Index.replace(in: url) { index, end in
                 let fixed = try chapters ? ChapterRepair.corrected(index, at: end) : (Data(), index)
-                return (fixed.0, try apply(changes, to: TrackNames.added(to: fixed.1) ?? fixed.1))
+                return (fixed.0, try apply(changes, poster, to: TrackNames.added(to: fixed.1) ?? fixed.1))
             }
         }.value
         do {
             let after = try await MediaInfo.read(url)
             func plain(_ s: String?) -> String { (s ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
             guard await ChapterRepair.needed(for: url) == nil, abs(after.duration - before.duration) < 0.1, after.videoCodec == before.videoCodec,
-                after.audio == before.audio, after.subtitles == before.subtitles,
+                after.hasCover == (before.hasCover || poster != nil), after.audio == before.audio, after.subtitles == before.subtitles,
                 changes.allSatisfy({ plain(after.tags[$0.key]) == plain($0.value) }),
                 before.tags.allSatisfy({ tag in changes.contains { $0.key == tag.key } || after.tags[tag.key] == tag.value })
             else { throw RemuxError("The new index could not be read back.") }
@@ -133,8 +133,8 @@ public enum Metadata {
 
     private static func box(_ type: [UInt8], _ content: Data) -> Data { MP4Index.bytes(UInt32(content.count + 8)) + Data(type) + content }
 
-    static func apply(_ changes: [Change], to index: Data) throws -> Data {
-        guard !changes.isEmpty else { return index }
+    static func apply(_ changes: [Change], _ poster: Poster? = nil, to index: Data) throws -> Data {
+        guard !changes.isEmpty || poster != nil else { return index }
         let unsupported = RemuxError("The structure of this MP4 is not supported.")
         var drop: [[UInt8]] = [], added = Data()
         for c in changes {
@@ -149,6 +149,10 @@ public enum Metadata {
             case .number: value = MP4Index.bytes(UInt32(c.value) ?? 0)
             }
             added += box(type, box(Array("data".utf8), MP4Index.bytes(UInt32(kind == .text ? 1 : 21)) + Data(count: 4) + value))
+        }
+        if let poster {
+            drop.append(Array("covr".utf8))
+            added += box(Array("covr".utf8), box(Array("data".utf8), MP4Index.bytes(UInt32(poster.isPNG ? 14 : 13)) + Data(count: 4) + poster.data))
         }
         /// Copies the content of a box. `edit` returns the replacement for a box, or nil to keep it.
         func rebuild(_ range: Range<Int>, _ edit: (MP4Index.Box) throws -> Data?) throws -> Data {

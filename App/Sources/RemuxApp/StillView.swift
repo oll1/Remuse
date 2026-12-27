@@ -20,6 +20,9 @@ final class StillModel {
     private(set) var pictures: [Still?] = []
     private(set) var error: String?
     private(set) var isLoading = false
+    private(set) var isSaving = false
+    /// Of the split view
+    @ObservationIgnored var viewSize = CGSize.zero
     @ObservationIgnored private var task: Task<Void, Never>?
 
     /// Nil when the sizes are different or something is missing
@@ -31,6 +34,36 @@ final class StillModel {
     func clear() {
         task?.cancel()
         (time, shift, pictures, error, isLoading, zoom) = (nil, 0, [], nil, false, 1)
+    }
+
+    // MARK: Saving
+
+    var canSave: Bool { !isLoading && !isSaving && !pictures.isEmpty && !pictures.contains { $0 == nil } }
+
+    /// What is on the screen, in the full size of the video
+    func export(_ names: [String]) -> StillExport {
+        let images = pictures.compactMap { $0?.image }
+        var line = border
+        // The border belongs to the view, which can have black edges next to the picture
+        if let image = images.first, viewSize.width > 0, viewSize.height > 0 {
+            let shown = min(viewSize.width / Double(image.width), viewSize.height / Double(image.height)) * zoom * Double(image.width)
+            let edge = 0.5 / zoom, place = center.x + (border - 0.5) * viewSize.width / shown
+            line = 0.5 + (place - min(1 - edge, max(edge, center.x))) * zoom
+        }
+        return StillExport(Array(zip(images, names)).map { (image: $0.0, name: $0.1) }, border: layout == .split ? line : nil, zoom: zoom, center: CGPoint(x: center.x, y: center.y))
+    }
+
+    func save(_ urls: [URL]) {
+        guard canSave, let first = urls.first, let time else { return }
+        let picture = export(urls.map(\.lastPathComponent)), panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = "\(first.deletingPathExtension().lastPathComponent) - \(formatDuration(time).replacingOccurrences(of: ":", with: ".")).png"
+        guard panel.runModal() == .OK, let file = panel.url else { return }
+        (isSaving, error) = (true, nil)
+        Task {
+            defer { isSaving = false }
+            do { try await Task.detached { try picture.png().write(to: file, options: .atomic) }.value } catch { self.error = error.localizedDescription }
+        }
     }
 
     private nonisolated static func read(_ file: FileReport, at time: Double) async -> Result<Still, Error> {
@@ -108,6 +141,7 @@ struct StillView: View {
                         .accessibilityAdjustableAction { stills.border = min(1, max(0, stills.border + ($0 == .increment ? 0.1 : -0.1))) }
                 }
                 .coordinateSpace(.named("split"))
+                .onChange(of: g.size, initial: true) { stills.viewSize = g.size }
             }
         } else {
             HStack(spacing: 2) { ForEach(stills.pictures.indices, id: \.self) { picture($0) } }
@@ -175,11 +209,13 @@ struct StillView: View {
                     .help("When the scene starts earlier or later in the right file. −1 and +1 are single frames.")
                 }
                 Spacer()
-                if stills.isLoading { ProgressView().controlSize(.small) }
+                if stills.isLoading || stills.isSaving { ProgressView().controlSize(.small) }
                 else if let error = stills.error { Text(error).foregroundStyle(.red).lineLimit(2).help(error) }
                 else if let isSame = stills.isSameFrame {
                     Label(isSame ? "Identical frame" : "Different frame", systemImage: isSame ? "checkmark.circle.fill" : "notequal.circle.fill").foregroundStyle(isSame ? .green : .orange)
                 }
+                Button("Save Picture…") { stills.save(info.files.map(\.url)) }.disabled(!stills.canSave)
+                    .help("Save this view as a PNG in full size, with the names of the files above it")
             }
             if files.contains(where: \.needsDolbyColors) {
                 note("Dolby Vision profile 5 is shown with wrong colors here, because it has no normal picture.")

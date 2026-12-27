@@ -107,8 +107,8 @@ final class FakeServer: URLProtocol {
         Self.last = request
         let url = request.url!, bad = url.query?.contains("api_key=bad") == true
         let body = bad ? "{}" : url.path.hasSuffix("/tv/7/season/1") ? "{\"episodes\":[{\"episode_number\":1,\"name\":\"Pilot\",\"overview\":\"It begins.\",\"air_date\":\"2015-01-07\",\"runtime\":54},{\"episode_number\":2,\"name\":null}]}"
-            : url.path.hasSuffix("/tv/7") ? "{\"genres\":[{\"name\":\"Animation\"},{\"name\":\"Drama\"}],\"networks\":[{\"name\":\"AT-X\"}]}"
-            : url.path.hasSuffix("/movie/8") ? "{\"overview\":\"Film text\",\"release_date\":\"2022-11-11\",\"genres\":[{\"name\":\"Drama\"}]}"
+            : url.path.hasSuffix("/tv/7") ? "{\"genres\":[{\"name\":\"Animation\"},{\"name\":\"Drama\"}],\"networks\":[{\"name\":\"AT-X\"}],\"poster_path\":\"/s.jpg\"}"
+            : url.path.hasSuffix("/movie/8") ? "{\"overview\":\"Film text\",\"release_date\":\"2022-11-11\",\"genres\":[{\"name\":\"Drama\"}],\"poster_path\":\"/m.jpg\"}"
             : url.path.hasSuffix("search/tv") ? "{\"results\":[{\"id\":7,\"name\":\"Show\",\"first_air_date\":\"2015-01-07\"}]}"
             : "{\"results\":[{\"id\":916224,\"title\":\"Suzume\",\"release_date\":\"2022-11-11\",\"poster_path\":\"/p.jpg\",\"overview\":\"x\"},{\"id\":2,\"title\":\"No date\",\"release_date\":\"\",\"poster_path\":null},{\"id\":3,\"title\":\"Twin\",\"release_date\":\"1990-01-01\"},{\"id\":4,\"title\":\"Twin\",\"release_date\":\"2001-01-01\"}]}"
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: bad ? 401 : 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
@@ -131,11 +131,13 @@ let tmdb = TMDB(key: "abc", session: session)
 let series = try await tmdb.series(7), film = try await tmdb.movie(8)
 let wholeSeason = try await tmdb.season(series: 7, season: 1)
 check("whole season", wholeSeason.count == 2 && wholeSeason[1]?.episodeTitle == "Pilot" && wholeSeason[1]?.description == "It begins." && wholeSeason[1]?.date == "2015-01-07" && wholeSeason[2]?.episodeTitle == "" && wholeSeason[1]?.minutes == 54 && wholeSeason[2]?.minutes == 0)
-check("series details", series.genre == "Animation" && series.network == "AT-X")
+check("series details", series.genre == "Animation" && series.network == "AT-X" && series.poster == "/s.jpg" && film.poster == "/m.jpg")
 check("movie details", film.description == "Film text" && film.date == "2022-11-11" && film.genre == "Drama" && film.network.isEmpty)
 func matchID(_ name: String, _ kind: MediaKind) async throws -> Int? { try await tmdb.match(name, kind: kind)?.id }
 check("match with year", try await matchID("SHOW! (2015)", .tvShow) == 7)
 check("match with another spelling", try await matchID("The Show (2015)", .tvShow) == 7)
+check("poster address", movies.first?.poster?.absoluteString == "https://image.tmdb.org/t/p/w92/p.jpg" && Poster.url("/a.jpg")?.absoluteString == "https://image.tmdb.org/t/p/w780/a.jpg" && Poster.url("") == nil)
+await fails("poster that is no picture", containing: "could not be loaded") { _ = try await Poster.load("/s.jpg", session: session) }
 check("wrong year is no match", try await matchID("Show (1999)", .tvShow) == nil)
 check("other name without a year is no match", try await matchID("Shows", .tvShow) == nil)
 check("same name twice needs the year", try await matchID("Twin", .movie) == nil)
@@ -183,6 +185,36 @@ let tag = try await ProcessRunner.output(Tools.locate("ffprobe"), ["-v", "error"
 check("hvc1 and tags", tag.contains("hvc1") && tag.contains("Movie (2020)") && tag.contains("9"), tag)
 let names = try await ProcessRunner.output(Tools.locate("ffprobe"), ["-v", "error", "-show_entries", "stream_tags=name,handler_name:format_tags=description,synopsis,genre,date,hd_video", "-of", "json", output.path])
 check("new audio name and description", names.contains("ALAC 5.1") && !names.contains("DTS") && ["\"synopsis\": \"What it is about\"", "\"genre\": \"Drama\"", "\"date\": \"2020-02-03\"", "\"hd_video\": \"0\""].allSatisfy { names.contains($0) }, names)
+do {
+    // The picture of the MP4
+    let folder = file("poster")
+    try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+    func picture(_ name: String, _ color: String) async throws -> Poster {
+        try await ProcessRunner.run(Tools.locate("ffmpeg"), ["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=\(color):s=200x300", "-frames:v", "1", "-update", "1", file(name).path]) { _ in }
+        return Poster(try Data(contentsOf: file(name)))!
+    }
+    func stored(_ u: URL) async throws -> Data? {
+        for m in try await AVURLAsset(url: u).load(.commonMetadata) where m.commonKey == .commonKeyArtwork { return try await m.load(.dataValue) }
+        return nil
+    }
+    let jpg = try await picture("poster.jpg", "red"), png = try await picture("poster.png", "blue")
+    check("poster types", !jpg.isPNG && png.isPNG && Poster(Data("<html>".utf8)) == nil)
+    for (name, poster) in [("jpg", jpg), ("png", png)] {
+        let made = try await Converter(info: source, settings: settings, outputFolder: folder, replaceExisting: true, poster: poster) { _ in }.run()
+        let info = try await MediaInfo.read(made.file), inside = try await stored(made.file)
+        check("converted with a poster: \(name)", info.hasCover && inside == poster.data && made.quality == first.quality && info.videoCodec == result.videoCodec && info.audio == result.audio && info.subtitles.count == result.subtitles.count && info.tags["title"] == result.tags["title"], "\(made.quality.text) \(inside?.count ?? 0)")
+        let tag = try await ProcessRunner.output(Tools.locate("ffprobe"), ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_tag_string", "-of", "csv=p=0", made.file.path])
+        let index = try MP4Index.read(FileHandle(forReadingFrom: made.file)).1
+        check("still hvc1 and ready for streaming: \(name)", tag.contains("hvc1") && index < 100, "\(tag) \(index)")
+    }
+    let late = folder.appendingPathComponent("late.mp4")
+    try fm.copyItem(at: output, to: late)
+    check("no poster before", !result.hasCover)
+    let updated = try await Metadata.update(late, [], poster: jpg), inside = try await stored(late)
+    check("poster is added to a finished MP4", updated.hasCover && inside == jpg.data && updated.tags == result.tags && updated.audio == result.audio)
+    let again = try await Metadata.update(late, [.init(key: "genre", value: "Horror")]), kept = try await stored(late)
+    check("poster stays when details change", again.hasCover && kept == jpg.data && again.tags["genre"] == "Horror")
+}
 check("progress reported", steps.all.contains { $0.step == "Writing MP4" && $0.fraction > 0.9 })
 
 do {
@@ -1018,6 +1050,36 @@ do {
     let still1 = try await Still.read(master, at: 1), still2 = try await Still.read(mixed, at: 1), still3 = try await Still.read(master, at: 1.2), poor = try await Still.read(worse, at: 1)
     check("frame has the size of the video", still1.image.width == 640 && still1.image.height == 360)
     check("same frame in both files", still1.checksum == still2.checksum && still1.checksum != still3.checksum && still1.checksum != poor.checksum)
+    // Saved with the names above
+    do {
+        func plain(_ w: Int, _ h: Int, _ red: Double, _ green: Double) -> CGImage {
+            let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+            c.setFillColor(CGColor(srgbRed: red, green: green, blue: 0, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            // The top left quarter is white
+            c.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)); c.fill(CGRect(x: 0, y: h / 2, width: w / 2, height: h - h / 2))
+            return c.makeImage()!
+        }
+        /// "r", "g", "w" or "-" at a place counted from the top left
+        func color(_ image: CGImage, _ x: Int, _ y: Int) -> String {
+            var p = [UInt8](repeating: 0, count: 4)
+            let c = CGContext(data: &p, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+            c.draw(image, in: CGRect(x: -x, y: y + 1 - image.height, width: image.width, height: image.height))
+            return p[0] > 200 && p[1] > 200 && p[2] > 200 ? "w" : p[0] > 200 && p[1] < 60 ? "r" : p[1] > 200 && p[0] < 60 ? "g" : "-"
+        }
+        func made(_ b: CGImage, border: Double? = nil, zoom: Double = 1, center: CGPoint = CGPoint(x: 0.5, y: 0.5)) throws -> CGImage {
+            try StillExport([(plain(960, 540, 1, 0), "A.mkv"), (b, "B.mp4")], border: border, zoom: zoom, center: center).image()
+        }
+        let small = plain(480, 270, 0, 1), side = try made(small), split = try made(small, border: 0.75), near = try made(small, zoom: 2, center: CGPoint(x: 1, y: 1))
+        check("saved picture: side by side in the bigger size", side.width == 1922 && side.height == 570 && color(side, 100, 100) == "w" && color(side, 900, 500) == "r" && color(side, 1000, 100) == "w" && color(side, 1900, 500) == "g", "\(side.width)x\(side.height)")
+        check("saved picture: split", split.width == 960 && split.height == 570 && color(split, 600, 500) == "r" && color(split, 900, 500) == "g" && color(split, 720, 300) == "w", "\(split.width)x\(split.height)")
+        check("saved picture: enlarged without black edges", color(near, 5, 35) == "r" && color(near, 955, 565) == "r" && color(near, 1000, 100) == "g")
+        func hasText(_ image: CGImage, _ x: Range<Int>) -> Bool { x.contains { x in (0..<30).contains { color(image, x, $0) == "w" } } }
+        check("saved picture: names", hasText(side, 0..<100) && !hasText(side, 300..<960) && hasText(side, 962..<1062) && hasText(split, 0..<100) && !hasText(split, 200..<800) && hasText(split, 860..<960))
+        let long = try StillExport([(small, String(repeating: "Long name ", count: 30))], border: nil, zoom: 1, center: .zero)
+        let longImage = try long.image()
+        check("saved picture: long name stays inside", hasText(longImage, 0..<60) && !hasText(longImage, 471..<480))
+        check("saved picture: PNG", try long.png().starts(with: [0x89, 0x50, 0x4E, 0x47]))
+    }
     await fails("no frame after the end", containing: "no picture") { _ = try await Still.read(master, at: 50) }
     func color(_ name: String, _ arguments: [String]) async throws -> [Int] {
         let still = try await Still.read(try await made(name, ["-f", "lavfi", "-i", "color=c=0xC08040:s=320x180:d=1:r=24"] + arguments), at: 0.2)

@@ -111,10 +111,16 @@ final class QueueItem: Identifiable {
         guard let info, let stored else { return [] }
         return Metadata.changes(for: info, settings: settings, base: stored)
     }
-    var hasUpdates: Bool { !nameChanges.isEmpty || needsTrackNames || chapters != nil || !tagChanges.isEmpty }
+    var hasUpdates: Bool { !nameChanges.isEmpty || needsTrackNames || chapters != nil || !tagChanges.isEmpty || needsPoster }
     /// MP4s can be updated instead of converted
     var canUpdate: Bool { stored != nil }
     var onlyUpdates = false
+    /// The switch for all files
+    var addsPoster = false
+    /// A picture that is already in the file is kept
+    var needsPoster: Bool { addsPoster && found?.poster.isEmpty == false && !(onlyUpdates && info?.hasCover == true) }
+    /// Why the MP4 was made without the poster
+    var posterError: String?
     /// Ripped to be converted, without pressing Start
     var convertsByItself = false
     var isReady: Bool { state == .ready && (onlyUpdates ? hasUpdates : problem == nil && existing == nil) }
@@ -155,6 +161,26 @@ final class QueueModel {
     }
     /// Applies to all files
     var useSeasonFolders = Preferences.useSeasonFolders { didSet { Preferences.useSeasonFolders = useSeasonFolders } }
+    /// Applies to all files
+    var addsPoster = Preferences.addsPoster {
+        didSet {
+            Preferences.addsPoster = addsPoster
+            for item in items {
+                item.addsPoster = addsPoster
+                if case .updated = item.state, item.needsPoster { item.state = .ready }
+                // Complete MP4s were not looked up before
+                if addsPoster, item.info != nil, item.found == nil, item.canBeFilled { lookUp(item) }
+            }
+        }
+    }
+    @ObservationIgnored private var posters: [String: Task<Poster, Error>] = [:]
+    /// Episodes of a series load it only once
+    private func poster(for item: QueueItem) async throws -> Poster? {
+        guard item.needsPoster, let path = item.found?.poster else { return nil }
+        let loading = posters[path] ?? Task { try await Poster.load(path) }
+        posters[path] = loading
+        do { return try await loading.value } catch { posters[path] = nil; throw error }
+    }
     private var task: Task<Void, Never>?
 
     var selected: QueueItem? { items.first { $0.id == selection } }
@@ -285,6 +311,7 @@ final class QueueModel {
             item.chapters = await ChapterRepair.needed(for: item.url)
             item.needsTrackNames = await Metadata.needsTrackNames(item.url)
             item.onlyUpdates = isFinished
+            item.addsPoster = addsPoster
             item.info = info
             item.outputFolder = Preferences.outputFolder(for: item.settings.kind) ?? item.outputFolder
             item.state = .ready
@@ -587,7 +614,7 @@ final class QueueModel {
         if item.onlyUpdates, item.tmdbID == nil {
             // Nothing is missing, or it could be a private video that only has the same name as a movie
             // Episodes are always looked up, because their length shows whether the number is right
-            let isComplete = ![s.description, s.date, s.genre].contains("")
+            let isComplete = ![s.description, s.date, s.genre].contains("") && (!addsPoster || item.info?.hasCover == true)
             if s.kind == .movie, isComplete || s.year.isEmpty { return }
         }
         // Ignore the answer when something else was entered in the meantime
@@ -759,7 +786,7 @@ final class QueueModel {
             item.progress = .init(step: "Updating")
             do {
                 let settings = item.settings
-                item.info = try await Metadata.update(item.url, item.tagChanges)
+                item.info = try await Metadata.update(item.url, item.tagChanges, poster: try await poster(for: item))
                 (item.stored, item.nameChanges, item.chapters, item.needsTrackNames) = (settings, [], nil, false)
                 item.state = .updated(item.url)
                 await findName(for: item)
@@ -777,11 +804,15 @@ final class QueueModel {
         item.progress = .init(step: "Starting")
         item.fullCheck = nil
         var checked: [Int: [SubtitleCue]] = [:]
+        // Not worth stopping a whole conversion. It can be added to the MP4 later.
+        var poster: Poster?
+        item.posterError = nil
+        do { poster = try await self.poster(for: item) } catch { item.posterError = error.localizedDescription }
         for track in item.checkedTracks { checked[track] = item.store.load(track: track) }
         let converter = Converter(
             info: info, settings: item.settings, outputFolder: folder(for: item), replaceExisting: replaceExisting,
             removesOriginal: Preferences.removeOriginal, checksCopy: Preferences.checkCopies,
-            useSeasonFolders: useSeasonFolders, checkedSubtitles: checked
+            useSeasonFolders: useSeasonFolders, checkedSubtitles: checked, poster: poster
         ) { progress in Task { @MainActor in if item.state == .running { item.progress = progress } } }
         do {
             let result = try await converter.run()

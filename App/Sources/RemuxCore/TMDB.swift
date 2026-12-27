@@ -32,7 +32,7 @@ public struct TMDB: Sendable {
         return page.results.prefix(8).map {
             Match(
                 id: $0.id, title: $0.title ?? $0.name ?? "", year: String(($0.release_date ?? $0.first_air_date ?? "").prefix(4)),
-                overview: $0.overview ?? "", poster: $0.poster_path.flatMap { URL(string: "https://image.tmdb.org/t/p/w92\($0)") })
+                overview: $0.overview ?? "", poster: $0.poster_path.flatMap { Poster.url($0, width: 92) })
         }
     }
 
@@ -55,25 +55,27 @@ public struct TMDB: Sendable {
     /// Tags for the MP4. Empty where TMDB knows nothing.
     public struct Details: Sendable, Equatable {
         public var episodeTitle = "", description = "", date = "", genre = "", network = ""
+        /// Path of the picture, see `Poster`. For episodes that of the series.
+        public var poster = ""
         /// Length of an episode, 0 when unknown
         public var minutes = 0
         public init() {}
     }
 
     public func movie(_ id: Int) async throws -> Details {
-        struct Reply: Decodable { var overview: String?, release_date: String?, genres: [Named]? }
+        struct Reply: Decodable { var overview: String?, release_date: String?, genres: [Named]?, poster_path: String? }
         let r: Reply = try await get("movie/\(id)", [:])
         var d = Details()
-        d.description = r.overview ?? ""; d.date = r.release_date ?? ""; d.genre = r.genres?.first?.name ?? ""
+        d.description = r.overview ?? ""; d.date = r.release_date ?? ""; d.genre = r.genres?.first?.name ?? ""; d.poster = r.poster_path ?? ""
         return d
     }
 
-    /// Genre and network, the same for all episodes
+    /// Genre, network and poster, the same for all episodes
     public func series(_ id: Int) async throws -> Details {
-        struct Reply: Decodable { var genres: [Named]?, networks: [Named]? }
+        struct Reply: Decodable { var genres: [Named]?, networks: [Named]?, poster_path: String? }
         let r: Reply = try await get("tv/\(id)", [:])
         var d = Details()
-        d.genre = r.genres?.first?.name ?? ""; d.network = r.networks?.first?.name ?? ""
+        d.genre = r.genres?.first?.name ?? ""; d.network = r.networks?.first?.name ?? ""; d.poster = r.poster_path ?? ""
         return d
     }
 

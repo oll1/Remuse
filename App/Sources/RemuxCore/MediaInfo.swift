@@ -105,6 +105,8 @@ public struct MediaInfo: Sendable {
     public let tags: [String: String]
     public let audio: [AudioTrack]
     public let subtitles: [SubtitleTrack]
+    /// A poster or another picture for the whole file
+    public internal(set) var hasCover = false
 
     static func isEnglish(_ language: String) -> Bool {
         language == "eng" || language == "en" || language.hasPrefix("en-") || language.hasPrefix("eng-")
@@ -193,7 +195,7 @@ public struct MediaInfo: Sendable {
             isHDR: ["smpte2084", "arib-std-b67"].contains(video.color_transfer ?? ""),
             dolbyVision: video.side_data_list?.lazy.compactMap { d in d.dv_profile.map { .init(profile: $0, compatibility: d.dv_bl_signal_compatibility_id ?? 0) } }.first,
             frameRate: rate.count == 2 && rate[1] > 0 ? rate[0] / rate[1] : 0,
-            title: probe.format?.tags?["title"] ?? "", tags: probe.format?.tags ?? [:], audio: audio, subtitles: subtitles)
+            title: probe.format?.tags?["title"] ?? "", tags: probe.format?.tags ?? [:], audio: audio, subtitles: subtitles, hasCover: streams.contains { $0.disposition?["attached_pic"] == 1 })
     }
 
     /// macOS, iPhone and Apple TV have no decoder for VC-1, which some older Blu-rays use. Copying it gives an MP4 that doesn't play.

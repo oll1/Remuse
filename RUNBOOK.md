@@ -30,7 +30,7 @@ How to run, check and repair Remuse, and why it works the way it does. Features 
 3. For Dolby Vision, "Measure Dolby Vision Layers" shows the size of the second layer, the Dolby data and the picture. The whole file is read: less than a minute for 20 GB from the internal disk, longer from a network drive.
 
 4. "Compare Every Frame" reads both files completely and says for the picture and each audio track whether it is bit-identical, an exact 5.1 mix, or has no identical track. Files that were compressed again are always different. A 4K episode of 53 minutes takes a few minutes. Dolby Vision is not compared.
-5. "Picture" at the top shows one frame of each file. If a scene starts earlier or later in the right file, move it with the buttons next to "Right file" until "Identical frame" appears or the pictures match. The detail of the FEL layer is not visible, because ffmpeg can't show it.
+5. "Picture" at the top shows one frame of each file. If a scene starts earlier or later in the right file, move it with the buttons next to "Right file" until "Identical frame" appears or the pictures match. The detail of the FEL layer is not visible, because ffmpeg can't show it. "Save Picture…" saves the view as a PNG, with the split and the zoom, in the full size of the video and with the names of the files above it. HDR is converted to normal colors, so bright parts look different from the video.
 6. Points with a wrench under "Worth a look" can be repaired: "Fix in the Queue" opens the MP4 there, and Start updates it without converting again.
 
 - An MKV and its MP4 always differ in some points, such as the container and the names of the tracks. "Size of the picture" should be the same. It is only a size: use "Compare Every Frame" for certainty.
@@ -234,7 +234,7 @@ Check what is listed before deleting it.
 | Audio names in existing MP4s are changed in place | Rewriting a 5 GB file on a network drive for one name is slow and riskier. If the new name doesn't fit, the wrong one is removed |
 | Details and chapters of finished MP4s are changed by adding a new index at the end | Nothing has to be rewritten, and the file works at any moment. The index is then no longer at the start, which only matters for simple web streaming |
 | The title of an episode is only the episode title. Without one, it is `Show - S01E02` | Apple's TV app shows the series and number above it, so they were there twice. The file name keeps everything |
-| Descriptions from TMDB, but no posters | Posters were tried and not wanted |
+| Posters from TMDB are optional and off at first | They were tried and not wanted at first. Episodes get the poster of the series. A picture that is already in an MP4 is never replaced. When the poster can't be loaded, the file is converted without it |
 | ffmpeg and MakeMKV are not included in the app | MakeMKV is proprietary and needs its own updates and key. ffmpeg stays current with Homebrew. Including ffmpeg only makes sense if others should use the app without Homebrew |
 | MakeMKV gets its own profile for every rip | It can't be told a track number, so the app leaves out the other formats. MakeMKV's own settings are not changed |
 | MakeMKV reads the title list with a buffer of 128 MB | Measured with a 4K disc: 149 to 239 seconds with 1 MB, 63 with 128 MB, 62 with 1024 MB. For ripping, MakeMKV chooses the buffer itself: 1024 MB was not faster, because the drive is the limit (17.5 MB/s) |
@@ -275,3 +275,7 @@ Check what is listed before deleting it.
 - **German subtitles:** the text recognition is set to English (`recognitionLanguages` in `PgsToSrt`), so German picture subtitles can't be chosen, even when German audio is included. macOS also supports German (`de-DE`), so no extra software is needed. To do: pass the language of the track, allow German tracks in `isConvertible`, and check the corrections in `clean()`, which are made for English (such as "l" to "I"). Not tested yet how well it reads them.
 - **Keep the original when subtitles are doubtful:** "Remove the original after converting" only looks at video and audio. When the text recognition marks many uncertain lines, the MKV should be kept, because it is the only source for reading them again.
 - **Eject the disc after ripping:** an optional switch.
+- **Watch a folder:** new MKVs in a chosen folder are added to the queue by themselves, once they are completely copied.
+- **Remember the library:** keep the list of a folder after quitting, read only new and changed files, and show what changed since the last time. Only worth it when reading the folders on the NAS takes too long.
+- **Free up space:** list the originals whose MP4 is practically equal and how much space they need, to choose what goes to the Trash. Originals with a FEL layer are marked as worth keeping.
+- **Cast, rating and studio tags:** only those that the TV app or Infuse really show. Waits for the result of the test file.

@@ -70,16 +70,18 @@ public struct Converter: Sendable {
     let useSeasonFolders: Bool
     /// Corrected subtitles by track, from the editor
     let checkedSubtitles: [Int: [SubtitleCue]]
+    /// Stored as the picture of the MP4
+    let poster: Poster?
     let report: @Sendable (ConversionProgress) -> Void
     /// For checks: acts as if the original and the MP4 were on another drive with this speed in MB/s
     var pretendedSpeed: Double?
 
     public init(
-        info: MediaInfo, settings: JobSettings, outputFolder: URL, replaceExisting: Bool, removesOriginal: Bool = false, checksCopy: Bool = false, useSeasonFolders: Bool = false, checkedSubtitles: [Int: [SubtitleCue]] = [:],
+        info: MediaInfo, settings: JobSettings, outputFolder: URL, replaceExisting: Bool, removesOriginal: Bool = false, checksCopy: Bool = false, useSeasonFolders: Bool = false, checkedSubtitles: [Int: [SubtitleCue]] = [:], poster: Poster? = nil,
         report: @escaping @Sendable (ConversionProgress) -> Void
     ) {
         self.info = info; self.settings = settings; self.outputFolder = outputFolder
-        self.replaceExisting = replaceExisting; self.removesOriginal = removesOriginal; self.checksCopy = checksCopy; self.useSeasonFolders = useSeasonFolders; self.checkedSubtitles = checkedSubtitles; self.report = report
+        self.replaceExisting = replaceExisting; self.removesOriginal = removesOriginal; self.checksCopy = checksCopy; self.useSeasonFolders = useSeasonFolders; self.checkedSubtitles = checkedSubtitles; self.poster = poster; self.report = report
     }
 
     private var length: Double { settings.testSeconds > 0 ? min(info.duration, Double(settings.testSeconds)) : info.duration }
@@ -139,9 +141,14 @@ public struct Converter: Sendable {
         }
 
         let subtitles = try await exportSubtitles(of: source, to: work)
+        let picture = try poster.map { poster in
+            let file = work.appendingPathComponent(poster.isPNG ? "poster.png" : "poster.jpg")
+            try poster.data.write(to: file)
+            return file
+        }
         let checksums = work.appendingPathComponent("original.txt"), audio = Self.audioInMP4(info, settings)
         try await FFmpeg.run(
-            Self.arguments(info: source, settings: settings, subtitles: subtitles, created: await Self.created(), output: target)
+            Self.arguments(info: source, settings: settings, subtitles: subtitles, poster: picture, created: await Self.created(), output: target)
                 + QualityCheck.arguments(
                     audio: audio.map { .init(id: $0.track.id, isMixedDown: $0.isMixedDown, isCopied: $0.isCopied) }, onlyPicture: keepsDolbyVision,
                     seconds: settings.testSeconds, output: checksums.path),
@@ -227,9 +234,10 @@ public struct Converter: Sendable {
         return ["creation_time=\(date.formatted(.iso8601))", "encoding_tool=\(by)"]
     }
 
-    static func arguments(info: MediaInfo, settings: JobSettings, subtitles: [(track: SubtitleTrack, file: URL)], created: [String], output: URL) -> [String] {
+    static func arguments(info: MediaInfo, settings: JobSettings, subtitles: [(track: SubtitleTrack, file: URL)], poster: URL? = nil, created: [String], output: URL) -> [String] {
         var a = ["-hide_banner", "-loglevel", "error", "-i", info.url.path]
         for s in subtitles { a += ["-f", "srt", "-i", s.file.path] }
+        if let poster { a += ["-i", poster.path] }
         if settings.testSeconds > 0 { a += ["-t", "\(settings.testSeconds)"] }
         let audio = audioInMP4(info, settings)
         a += ["-map", "0:v:0"] + audio.flatMap { ["-map", "0:a:\($0.track.id)"] }
@@ -238,9 +246,11 @@ public struct Converter: Sendable {
             a += ["-metadata:s:s:\(n)", "title=\(s.track.name)", "-metadata:s:s:\(n)", "handler_name=\(s.track.name)"]
         }
         if !subtitles.isEmpty { a += ["-c:s", "mov_text", "-time_base:s", "1:1000"] }  // the default unit overflows after 35 minutes without a subtitle
+        if poster != nil { a += ["-map", "\(subtitles.count + 1):v:0", "-disposition:v:1", "attached_pic"] }
         a += ["-c:v", "copy"]
-        if info.videoCodec == "hevc" { a += ["-tag:v", "hvc1"] }
-        if settings.keepsDolbyVision && info.canKeepDolbyVision { a += ["-bsf:v", "dovi_split=mode=bl_rpu", "-strict", "unofficial"] }
+        // Not for the poster
+        if info.videoCodec == "hevc" { a += ["-tag:v:0", "hvc1"] }
+        if settings.keepsDolbyVision && info.canKeepDolbyVision { a += ["-bsf:v:0", "dovi_split=mode=bl_rpu", "-strict", "unofficial"] }
         // ffmpeg calls TrueHD in MP4 experimental. This also allows Dolby Vision.
         if audio.contains(where: { $0.isCopied && $0.track.isTrueHD }) { a += ["-strict", "experimental"] }
         for (n, entry) in audio.enumerated() {
