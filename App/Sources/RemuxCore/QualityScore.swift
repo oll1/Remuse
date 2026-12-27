@@ -129,8 +129,7 @@ extension FileReport {
     /// Which of two files is better, and why
     public static func verdict(_ left: FileReport, _ right: FileReport) -> String {
         let isDisc = isDiscVideo(left, right), a = left.score(isDisc), b = right.score(isDisc)
-        let types = [left, right].map { $0.url.pathExtension.uppercased() }
-        let names = types[0] != types[1] ? types.map { "the \($0)" } : ["the left file", "the right file"]
+        let names = names(left, right)
         func advantages(_ x: Score, _ y: Score) -> String {
             zip(x.picture + x.sound + x.extras, y.picture + y.sound + y.extras).filter { $0.points - $1.points >= 1 }
                 .map { mine, theirs in

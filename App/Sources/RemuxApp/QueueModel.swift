@@ -304,6 +304,16 @@ final class QueueModel {
     }
     static let videoTypes = ["mkv", "m2ts", "mp4", "m4v", "mov"].compactMap { UTType(filenameExtension: $0) }
 
+    /// Opens an MP4 in the queue, where its details can be added
+    func showInQueue(_ file: URL) {
+        let url = file.standardizedFileURL
+        if let item = items.first(where: { $0.url == url }) { selection = item.id } else {
+            selection = nil  // the new file is selected
+            add([url])
+        }
+        tab = .convert
+    }
+
     /// One file, or two next to each other
     func showInfo(_ files: [URL]) {
         info.show(files)

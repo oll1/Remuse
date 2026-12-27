@@ -1,0 +1,194 @@
+import AppKit
+import Observation
+import RemuxCore
+import SwiftUI
+
+/// The same moment of one or two files
+@MainActor @Observable
+final class StillModel {
+    enum Layout { case sideBySide, split }
+    var layout = Layout.sideBySide
+    /// Seconds in the left file. Nil until a picture was shown.
+    private(set) var time: Double?
+    /// How much later the same scene is in the right file
+    private(set) var shift = 0.0
+    var zoom = 1.0 { didSet { if zoom == 1 { center = .init(x: 0.5, y: 0.5) } } }
+    /// The place in the middle of the view, from 0 to 1
+    var center = UnitPoint(x: 0.5, y: 0.5)
+    /// The border between the pictures in the split view
+    var border = 0.5
+    private(set) var pictures: [Still?] = []
+    private(set) var error: String?
+    private(set) var isLoading = false
+    @ObservationIgnored private var task: Task<Void, Never>?
+
+    /// Nil when the sizes are different or something is missing
+    var isSameFrame: Bool? {
+        guard !isLoading, pictures.count == 2, let a = pictures[0], let b = pictures[1], a.image.width == b.image.width, a.image.height == b.image.height else { return nil }
+        return a.checksum == b.checksum
+    }
+
+    func clear() {
+        task?.cancel()
+        (time, shift, pictures, error, isLoading, zoom) = (nil, 0, [], nil, false, 1)
+    }
+
+    func show(_ files: [FileReport], at new: Double, shift newShift: Double? = nil) {
+        guard let first = files.first else { return }
+        let time = min(max(0, new), max(0, first.duration - 0.5))
+        self.time = time
+        if let newShift { shift = newShift }
+        let times = [time, time + shift]
+        task?.cancel()
+        isLoading = true
+        task = Task {
+            // Wait until the slider stands still
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            var found: [Still?] = [nil, nil], problem: String?
+            await withTaskGroup(of: (Int, Result<Still, Error>).self) { group in
+                for (n, file) in files.prefix(2).enumerated() {
+                    group.addTask { do { return (n, .success(try await Still.read(file, at: times[n]))) } catch { return (n, .failure(error)) } }
+                }
+                for await (n, result) in group {
+                    switch result {
+                    case .success(let still): found[n] = still
+                    case .failure(let e): problem = e.localizedDescription
+                    }
+                }
+            }
+            guard !Task.isCancelled else { return }
+            (pictures, error, isLoading) = (Array(found.prefix(files.count)), problem, false)
+        }
+    }
+}
+
+struct StillView: View {
+    let info: InfoModel
+    @Bindable var stills: StillModel
+    /// While the slider is moved
+    @State private var moving: Double?
+    @State private var dragStart: UnitPoint?
+
+    private var files: [FileReport] { info.files.compactMap(\.report) }
+    private var isPair: Bool { info.files.count > 1 }
+    private var length: Double { max(1, files.first?.duration ?? 1) }
+    private var frame: Double { 1 / max(1, files.first?.framesPerSecond ?? 24) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            pictures.frame(maxWidth: .infinity, maxHeight: .infinity).background(.black).clipped()
+            controls.padding()
+        }
+        .task(id: info.isReading) {
+            if !info.isReading, stills.time == nil { stills.show(files, at: length * 0.3) }
+        }
+    }
+
+    // MARK: Pictures
+
+    @ViewBuilder private var pictures: some View {
+        if stills.pictures.count > 1, stills.layout == .split {
+            GeometryReader { g in
+                let x = g.size.width * stills.border
+                ZStack(alignment: .topLeading) {
+                    picture(0)
+                    picture(1).mask(alignment: .topLeading) { Rectangle().padding(.leading, x) }
+                    Rectangle().fill(.white).frame(width: 2).shadow(radius: 2)
+                        .overlay { Image(systemName: "arrow.left.and.right.circle.fill").font(.title).foregroundStyle(.white, .black.opacity(0.6)) }
+                        .frame(width: 30).contentShape(Rectangle())
+                        .offset(x: x - 15)
+                        .gesture(DragGesture(coordinateSpace: .named("split")).onChanged { stills.border = min(1, max(0, $0.location.x / max(1, g.size.width))) })
+                        .accessibilityElement().accessibilityLabel("Border between the pictures").accessibilityValue("\(Int(stills.border * 100)) %")
+                        .accessibilityAdjustableAction { stills.border = min(1, max(0, stills.border + ($0 == .increment ? 0.1 : -0.1))) }
+                }
+                .coordinateSpace(.named("split"))
+            }
+        } else {
+            HStack(spacing: 2) { ForEach(stills.pictures.indices, id: \.self) { picture($0) } }
+        }
+    }
+
+    private func picture(_ n: Int) -> some View {
+        GeometryReader { g in
+            if let image = stills.pictures[n]?.image {
+                let scale = min(g.size.width / Double(image.width), g.size.height / Double(image.height)) * stills.zoom
+                let size = CGSize(width: Double(image.width) * scale, height: Double(image.height) * scale)
+                Image(decorative: image, scale: 1).resizable().interpolation(stills.zoom > 1 ? .none : .high)
+                    .allowedDynamicRange(.high)
+                    .frame(width: size.width, height: size.height)
+                    .position(x: g.size.width / 2 + (0.5 - stills.center.x) * size.width, y: g.size.height / 2 + (0.5 - stills.center.y) * size.height)
+                    .gesture(
+                        DragGesture().onChanged { value in
+                            guard stills.zoom > 1 else { return }
+                            let start = dragStart ?? stills.center
+                            dragStart = start
+                            func moved(_ from: Double, _ by: Double) -> Double { min(1, max(0, from - by)) }
+                            stills.center = UnitPoint(x: moved(start.x, value.translation.width / size.width), y: moved(start.y, value.translation.height / size.height))
+                        }
+                        .onEnded { _ in dragStart = nil })
+            }
+        }
+        .clipped()
+        .accessibilityElement()
+        .accessibilityLabel("Frame of \(info.files.indices.contains(n) ? info.files[n].url.lastPathComponent : "")")
+    }
+
+    // MARK: Controls
+
+    private var controls: some View {
+        VStack(spacing: 10) {
+            HStack {
+                step("One frame back", "backward.frame", -frame)
+                Slider(value: Binding { moving ?? stills.time ?? 0 } set: { moving = $0 }, in: 0...length) { isMoving in
+                    if !isMoving, let time = moving { stills.show(files, at: time); moving = nil }
+                }
+                .labelsHidden().accessibilityLabel("Time")
+                step("One frame forward", "forward.frame", frame)
+                Text(formatDuration(moving ?? stills.time ?? 0)).monospacedDigit().frame(width: 60, alignment: .trailing)
+            }
+            HStack(spacing: 14) {
+                if isPair {
+                    Picker("Layout", selection: $stills.layout) {
+                        Text("Side by Side").tag(StillModel.Layout.sideBySide)
+                        Text("Split").tag(StillModel.Layout.split)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                }
+                Picker("Zoom", selection: $stills.zoom) { ForEach([1.0, 2, 4, 8], id: \.self) { Text("\(Int($0))×").tag($0) } }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize().help("Zoom. Drag the picture to move it.")
+                if isPair {
+                    HStack(spacing: 4) {
+                        Text("Right file").foregroundStyle(.secondary)
+                        shift("−1 s", -1)
+                        shift("−1", -frame)
+                        Text(String(format: "%+.2f s", stills.shift)).monospacedDigit().frame(width: 66)
+                        shift("+1", frame)
+                        shift("+1 s", 1)
+                    }
+                    .help("When the scene starts earlier or later in the right file. −1 and +1 are single frames.")
+                }
+                Spacer()
+                if stills.isLoading { ProgressView().controlSize(.small) }
+                else if let error = stills.error { Text(error).foregroundStyle(.red).lineLimit(2).help(error) }
+                else if let isSame = stills.isSameFrame {
+                    Label(isSame ? "Identical frame" : "Different frame", systemImage: isSame ? "checkmark.circle.fill" : "notequal.circle.fill").foregroundStyle(isSame ? .green : .orange)
+                }
+            }
+            if files.contains(where: \.needsDolbyColors) {
+                note("Dolby Vision profile 5 is shown with wrong colors here, because it has no normal picture.")
+            } else if files.contains(where: { $0.hasFEL }) {
+                note("Shows the HDR10 picture. The extra detail of the FEL layer is not visible here.")
+            }
+        }
+        .font(.callout)
+        .disabled(files.isEmpty || info.isReading)
+    }
+    private func note(_ text: String) -> some View { Text(text).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
+    private func step(_ name: String, _ icon: String, _ by: Double) -> some View {
+        Button(name, systemImage: icon) { stills.show(files, at: (stills.time ?? 0) + by) }.labelStyle(.iconOnly).help(name)
+    }
+    private func shift(_ name: String, _ by: Double) -> some View {
+        Button(name) { stills.show(files, at: stills.time ?? 0, shift: stills.shift + by) }.controlSize(.small)
+    }
+}

@@ -10,7 +10,11 @@ public struct FileReport: Sendable {
         let language: String, format: String, channels: Int
         /// Signs of subtitles, commentary of audio
         let isSigns: Bool
-        let codec: String, profile: String, bytes: Int64?, rows: [Row]
+        let codec: String, profile: String, bytes: Int64?
+        let isDefault: Bool
+        /// Seconds. The end is nil when the file doesn't say.
+        let start: Double, end: Double?
+        let rows: [Row]
     }
 
     public let url: URL
@@ -22,15 +26,17 @@ public struct FileReport: Sendable {
     let picture: Picture
     /// Read after the rest, because it takes a moment
     public var details: Details?
+    /// Things that Remuse can repair in an MP4, read after the rest
+    public var repairs: [String] = []
     /// Only on request, because all of the file is read
     public var measured: Measured?
 
     /// What the score and the advice about Apple devices need
     struct Picture: Sendable {
-        let codec: String, tag: String, depth: Int, hdr: String, frameRate: Double
+        let codec: String, tag: String, depth: Int, hdr: String, transfer: String, primaries: String, start: Double, frameRate: Double
         /// All of the video track, and all of the file
         let bytes: Int64?, fileBytes: Int64?
-        let isMP4: Bool
+        let isMP4: Bool, isMKV: Bool
         /// MakeMKV copies the video of a disc
         let isFromMakeMKV: Bool
         /// The program that compressed the video, such as "x265, CRF 18". Nil when it left no mark.
@@ -86,7 +92,7 @@ public struct FileReport: Sendable {
 
     private struct Probe: Decodable {
         struct Stream: Decodable {
-            var codec_type: String?, codec_name: String?, codec_tag_string: String?, profile: String?, pix_fmt: String?, bit_rate: String?, duration: String?, avg_frame_rate: String?, r_frame_rate: String?
+            var codec_type: String?, codec_name: String?, codec_tag_string: String?, profile: String?, pix_fmt: String?, bit_rate: String?, start_time: String?, duration: String?, avg_frame_rate: String?, r_frame_rate: String?
             var color_transfer: String?, color_primaries: String?, color_range: String?, field_order: String?, sample_rate: String?, bits_per_raw_sample: String?, nb_frames: String?, channel_layout: String?
             var width: Int?, height: Int?, level: Int?, channels: Int?, bits_per_sample: Int?
             var tags: [String: String]?, disposition: [String: Int]?, side_data_list: [SideData]?
@@ -124,6 +130,12 @@ public struct FileReport: Sendable {
             return Int64(rate / 8 * (s.duration.flatMap { Double($0) } ?? length))
         }
         func rate(_ bytes: Int64?) -> String? { bytes.flatMap { length > 0 ? Self.rate(Double($0) * 8 / length) : nil } }
+        func startTime(_ s: Probe.Stream) -> Double { Double(s.start_time ?? "") ?? 0 }
+        func end(_ s: Probe.Stream) -> Double? {
+            // The tags of MKVs give the time of the end, the numbers of MP4s the length
+            if let length = s.duration.flatMap({ Double($0) }) { return startTime(s) + length }
+            return statistic(s, "DURATION") == nil ? nil : MediaInfo.lengths(s.tags).max().map { $0 + startTime(s) }
+        }
         func language(_ s: Probe.Stream) -> String { MediaInfo.languageName(s.tags?["language"] ?? "") }
         func isOn(_ s: Probe.Stream, _ name: String) -> Bool { s.disposition?[name] == 1 }
 
@@ -132,7 +144,7 @@ public struct FileReport: Sendable {
         let general = lines([
             ("Container", container.contains("matroska") ? "Matroska (MKV)" : container.contains("mp4") ? "MP4" : container == "mpegts" ? "Blu-ray stream (M2TS)" : container),
             ("Size", bytes.map(Self.size)), ("Length", length > 0 ? formatDuration(length) : nil), ("Bit rate", rate(bytes)),
-            ("Title", tags["title"]), ("Written by", tags["encoder"]), ("Created", tags["creation_time"].map { String($0.prefix(16)).replacingOccurrences(of: "T", with: " ") + " UTC" }),
+            ("Title", tags["title"]), ("Created at", tags["creation_time"].map(Self.localTime)), ("Created by", tags["encoder"]),
             ("Cover picture", streams.contains(where: isPicture) ? "Yes" : nil),
         ])
 
@@ -171,7 +183,7 @@ public struct FileReport: Sendable {
             let format = Self.audioFormat(s.codec_name ?? "", s.profile ?? ""), depth = s.bits_per_raw_sample.flatMap { Int($0) } ?? s.bits_per_sample ?? 0, bytes = size(s)
             return Track(
                 language: language(s), format: format, channels: s.channels ?? 0, isSigns: isOn(s, "comment") || (s.tags?["title"] ?? "").localizedCaseInsensitiveContains("commentary"),
-                codec: s.codec_name ?? "", profile: s.profile ?? "", bytes: bytes,
+                codec: s.codec_name ?? "", profile: s.profile ?? "", bytes: bytes, isDefault: isOn(s, "default"), start: startTime(s), end: end(s),
                 rows: lines([
                     ("Track", "\(i + 1)"), ("Name", s.tags?["title"] ?? s.tags?["name"]), ("Language", language(s)), ("Format", format), ("Channels", s.channels.map(AudioTrack.layoutName)),
                     ("Sample rate", s.sample_rate.flatMap { Double($0) }.map { "\(($0 / 1000).formatted(.number.precision(.fractionLength(0...1)).locale(Self.locale))) kHz" }), ("Bit depth", depth > 0 ? "\(depth) bit" : nil),
@@ -186,7 +198,7 @@ public struct FileReport: Sendable {
             // The same rule as for converting, see `MediaInfo`
             let isSigns = isOn(s, "forced") || ["sign", "song", "forced"].contains { title.localizedCaseInsensitiveContains($0) } || (sizes[i] > 0 && sizes[i] * 3 < largest)
             return Track(
-                language: language(s), format: codec, channels: 0, isSigns: isSigns, codec: codec, profile: "", bytes: size(s),
+                language: language(s), format: codec, channels: 0, isSigns: isSigns, codec: codec, profile: "", bytes: size(s), isDefault: isOn(s, "default"), start: startTime(s), end: end(s),
                 rows: lines([
                     ("Track", "\(i + 1)"), ("Name", title), ("Language", language(s)), ("Kind", isSigns ? "Signs & Songs" : "Full"),
                     ("Format", ["hdmv_pgs_subtitle": "Pictures (PGS)", "dvd_subtitle": "Pictures (DVD)", "subrip": "Text (SRT)", "mov_text": "Text (MP4)", "ass": "Text (ASS)"][codec] ?? codec),
@@ -198,7 +210,7 @@ public struct FileReport: Sendable {
         }
         let program = tags["encoder"] ?? "", pixels = v.pix_fmt ?? ""
         let picture = Picture(
-            codec: codec, tag: v.codec_tag_string ?? "", depth: Self.depth(pixels), hdr: hdr, frameRate: frames, bytes: videoBytes, fileBytes: bytes, isMP4: container.contains("mp4"),
+            codec: codec, tag: v.codec_tag_string ?? "", depth: Self.depth(pixels), hdr: hdr, transfer: v.color_transfer ?? "", primaries: v.color_primaries ?? "", start: startTime(v), frameRate: frames, bytes: videoBytes, fileBytes: bytes, isMP4: container.contains("mp4"), isMKV: container.contains("matroska"),
             isFromMakeMKV: program.contains("makemkv"), encoder: encoder(in: start, tag: v.tags?.first { $0.key.lowercased() == "encoder" }?.value ?? "", program: program))
         return FileReport(
             url: url, duration: length, general: general, video: video, tags: Self.details(tags), chapters: chapters, audio: audio, subtitles: subtitles, dolby: dolby, width: width, height: height, picture: picture)
@@ -221,6 +233,11 @@ public struct FileReport: Sendable {
 
     /// Always like the rest of the app, which is in English
     static let locale = Locale(identifier: "en_US")
+    /// "2026-03-27T15:21:44.000000Z" in the time zone of this Mac
+    static func localTime(_ text: String) -> String {
+        guard let date = try? Date(String(text.prefix(19)) + "Z", strategy: .iso8601) else { return text }
+        return date.formatted(.verbatim("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)", timeZone: .current, calendar: .init(identifier: .gregorian)))
+    }
     static func number(_ n: Int) -> String { n.formatted(.number.locale(locale)) }
     static func size(_ bytes: Int64) -> String {
         bytes >= 1_000_000_000 ? String(format: "%.2f GB", Double(bytes) / 1e9) : bytes >= 1_000_000 ? String(format: "%.1f MB", Double(bytes) / 1e6) : bytes >= 1000 ? "\(bytes / 1000) KB" : "\(bytes) bytes"

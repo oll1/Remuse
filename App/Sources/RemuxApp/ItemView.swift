@@ -8,7 +8,7 @@ struct ItemView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            StatusBanner(item: item)
+            StatusBanner(model: model, item: item)
             if let info = item.info {
                 form(info).disabled(!item.isEditable)
             } else {
@@ -289,6 +289,7 @@ private struct ConversionBar: View {
 }
 
 struct StatusBanner: View {
+    let model: QueueModel
     let item: QueueItem
 
     var body: some View {
@@ -308,6 +309,7 @@ struct StatusBanner: View {
                 }
                 Spacer()
                 Button("Play") { NSWorkspace.shared.open(url) }
+                if !item.isOriginalRemoved { Button("Compare") { model.showInfo([item.url, url]) }.help("Open the original and the MP4 side by side in the Info view") }
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
             }
             .padding()
@@ -331,6 +333,7 @@ struct StatusBanner: View {
                             .font(.callout).foregroundStyle(.secondary)
                     }
                     Spacer()
+                    Button("Compare") { model.showInfo([item.url, file]) }.help("Open the original and the MP4 side by side in the Info view")
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
                 }
                 .padding()

@@ -141,7 +141,7 @@ public struct Converter: Sendable {
         let subtitles = try await exportSubtitles(of: source, to: work)
         let checksums = work.appendingPathComponent("original.txt"), audio = Self.audioInMP4(info, settings)
         try await FFmpeg.run(
-            Self.arguments(info: source, settings: settings, subtitles: subtitles, output: target)
+            Self.arguments(info: source, settings: settings, subtitles: subtitles, created: await Self.created(), output: target)
                 + QualityCheck.arguments(
                     audio: audio.map { .init(id: $0.track.id, isMixedDown: $0.isMixedDown, isCopied: $0.isCopied) }, onlyPicture: keepsDolbyVision,
                     seconds: settings.testSeconds, output: checksums.path),
@@ -219,7 +219,15 @@ public struct Converter: Sendable {
 
     // MARK: ffmpeg arguments
 
-    static func arguments(info: MediaInfo, settings: JobSettings, subtitles: [(track: SubtitleTrack, file: URL)], output: URL) -> [String] {
+    /// When the MP4 was made and with what, such as "Remuse 2026.12.dc823ca, ffmpeg 9.1"
+    static func created(_ date: Date = .now) async -> [String] {
+        let app = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+        var by = "Remuse" + (app.map { " \($0)" } ?? "")
+        if case .found(let version) = await ToolStatus.ffmpeg().state { by += ", ffmpeg \(version)" }
+        return ["creation_time=\(date.formatted(.iso8601))", "encoding_tool=\(by)"]
+    }
+
+    static func arguments(info: MediaInfo, settings: JobSettings, subtitles: [(track: SubtitleTrack, file: URL)], created: [String], output: URL) -> [String] {
         var a = ["-hide_banner", "-loglevel", "error", "-i", info.url.path]
         for s in subtitles { a += ["-f", "srt", "-i", s.file.path] }
         if settings.testSeconds > 0 { a += ["-t", "\(settings.testSeconds)"] }
@@ -246,7 +254,7 @@ public struct Converter: Sendable {
         }
         // With subtitles ffmpeg picks a time unit so fine that chapters after a few minutes overflow
         a += ["-map_chapters", "0", "-movie_timescale", "48000", "-movflags", "+faststart", "-map_metadata:g", "-1"]
-        for tag in settings.tags + ["hd_video=\(info.resolutionFlag)"] { a += ["-metadata", tag] }
+        for tag in settings.tags + ["hd_video=\(info.resolutionFlag)"] + created { a += ["-metadata", tag] }
         let names = audio.map { $0.isCopied ? $0.track.copiedName : $0.track.convertedName(settings.audioFormat) } + subtitles.map(\.track.name)
         return a + ["-metadata", TrackNames.placeholder(for: names), "-f", "mp4", "-y", output.path]
     }

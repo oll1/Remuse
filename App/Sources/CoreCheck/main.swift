@@ -813,6 +813,66 @@ do {
     check("a real file", value(same, "Video", "Resolution") != nil && !same.flatMap(\.lines).contains(where: \.isDifferent) && !real.canReadDolby, "\(same)")
     check("the mark is found in a real file", real.picture.encoder?.hasPrefix("x26") == true, real.picture.encoder ?? "-")
     await fails("missing file", containing: "does not exist") { _ = try await FileReport.read(file("nothing.mkv")) }
+
+    // Made by Remuse, so the time and the programs are in it
+    let start = Date.now.addingTimeInterval(-2)
+    let fresh = try await Converter(info: MediaInfo.read(source.url), settings: { var s = settings; s.testSeconds = 0; s.title = "Created"; return s }(), outputFolder: dir, replaceExisting: true) { _ in }.run().file
+    let freshInfo = try await MediaInfo.read(fresh), creation = freshInfo.tags["creation_time"].flatMap { try? Date(String($0.prefix(19)) + "Z", strategy: .iso8601) }
+    check("created by", freshInfo.tags["encoder"]?.hasPrefix("Remuse") == true && freshInfo.tags["encoder"]?.contains(", ffmpeg ") == true, "\(freshInfo.tags)")
+    check("created at", creation.map { $0 > start && $0 <= .now } == true, "\(freshInfo.tags)")
+    check("time is shown for this Mac", FileReport.localTime("1970-01-02T12:00:00.000000Z").wholeMatch(of: #/1970-01-0[1-3] \d\d:\d\d/#) != nil && FileReport.localTime("odd") == "odd")
+
+    // Every frame of two files
+    let ffmpeg = try Tools.locate("ffmpeg"), quiet = ["-nostdin", "-loglevel", "error", "-y"]
+    func made(_ name: String, _ arguments: [String]) async throws -> FileReport {
+        _ = try await ProcessRunner.output(ffmpeg, quiet + arguments + [file(name).path])
+        return try await FileReport.read(file(name))
+    }
+    let test = ["-f", "lavfi", "-i", "testsrc2=s=640x360:r=24:d=2", "-f", "lavfi", "-i", "anoisesrc=d=2:c=pink,aformat=channel_layouts=7.1"]
+    let master = try await made("master.mkv", test + ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "flac"])
+    let from = ["-i", master.url.path], mix = ["-filter:a", "aformat=channel_layouts=5.1"]
+    let mixed = try await made("mixed.mp4", from + ["-c:v", "copy", "-c:a", "alac"] + mix), worse = try await made("worse.mp4", from + ["-c:v", "libx264", "-crf", "35", "-c:a", "aac"] + mix)
+    func compared(_ a: FileReport, _ b: FileReport) async throws -> [FrameCheck.Line] { try await FrameCheck.run(a, b) { _, _ in } }
+    let itself = try await compared(master, master), toMix = try await compared(master, mixed), fromMix = try await compared(mixed, master), toWorse = try await compared(master, worse)
+    check("the same file is identical", itself.map(\.text) == ["The picture is bit-identical.", "Track 1 of the right file (FLAC (lossless) 7.1) is bit-identical to track 1 of the left file (FLAC (lossless) 7.1)."], "\(itself)")
+    check("5.1 mix is recognized", toMix.count == 2 && toMix.allSatisfy(\.isSame) && toMix[1].text.hasPrefix("Track 1 of the MP4 (ALAC (lossless) 5.1) is an exact 5.1 mix of track 1 of the MKV"), "\(toMix)")
+    check("also the other way around", fromMix.allSatisfy(\.isSame) && fromMix.last?.text.hasPrefix("Track 1 of the MP4") == true, "\(fromMix)")
+    check("compressed files are different", toWorse.count == 3 && !toWorse.contains(where: \.isSame), "\(toWorse)")
+    let flac = FrameCheck.Sound(stored: "1", decoded: "x", mixed: nil), atmos = FrameCheck.Sound(stored: "2", decoded: "x", mixed: "y")
+    let bed = FrameCheck.lines(disc, .init(picture: "p", sound: [atmos, .init(stored: "3", decoded: "z")]), master, .init(picture: "p", sound: [flac]))
+    check("lost Atmos data is mentioned", bed.contains { $0.text.contains("not its 3D sound") } && bed.last?.isSame == false, "\(bed)")
+    check("only what can match is decoded", FrameCheck.plan(disc, for: mp4).map(\.kind) == [.stored, .mixed, .stored, .decoded] && FrameCheck.plan(mp4, for: disc).map(\.kind) == [.stored, .decoded, .stored, .stored], "\(FrameCheck.plan(disc, for: mp4)) \(FrameCheck.plan(mp4, for: disc))")
+    let plainCopy = try await made("offset.mp4", from + ["-c:v", "copy", "-c:a", "flac", "-strict", "-2"])
+    check("same sound in an MP4", try await compared(master, plainCopy).allSatisfy(\.isSame))
+
+    // Frames
+    let still1 = try await Still.read(master, at: 1), still2 = try await Still.read(mixed, at: 1), still3 = try await Still.read(master, at: 1.2), poor = try await Still.read(worse, at: 1)
+    check("frame has the size of the video", still1.image.width == 640 && still1.image.height == 360)
+    check("same frame in both files", still1.checksum == still2.checksum && still1.checksum != still3.checksum && still1.checksum != poor.checksum)
+    await fails("no frame after the end", containing: "no picture") { _ = try await Still.read(master, at: 50) }
+    func color(_ name: String, _ arguments: [String]) async throws -> [Int] {
+        let still = try await Still.read(try await made(name, ["-f", "lavfi", "-i", "color=c=0xC08040:s=320x180:d=1:r=24"] + arguments), at: 0.2)
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: still.image.colorSpace!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.draw(still.image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return pixel.prefix(3).map(Int.init)
+    }
+    let shown = try await color("color.mkv", ["-vf", "scale=out_color_matrix=bt601,format=yuv420p", "-c:v", "libx264"])
+    check("colors are right", zip(shown, [192, 128, 64]).allSatisfy { abs($0 - $1) < 6 }, "\(shown)")
+
+    // Problems
+    let texts = disc.problems.map(\.text), few = mp4.problems
+    check("problems of a disc", !texts.contains { $0.contains("English") } && !texts.contains("No description"), "\(texts)")
+    check("problems of an MP4", few.contains { $0.text == "No full English subtitles" && !$0.canBeFixed } && !few.contains { $0.text == "No description" || $0.text == "No title" }, "\(few)")
+    let odd = try report([
+        #"{"codec_type":"video","codec_name":"h264","start_time":"0.0"}"#, #"{"codec_type":"audio","codec_name":"ac3","channels":6,"start_time":"2.002","duration":"80.0","disposition":{"default":1},"tags":{"language":"deu"}}"#,
+        #"{"codec_type":"audio","codec_name":"ac3","channels":6,"tags":{"language":"eng"}}"#, #"{"codec_type":"audio","codec_name":"ac3","channels":2}"#,
+    ])
+    let found = odd.problems.map(\.text)
+    check("odd sound", ["The default sound is German, not English", "Audio track 1 starts 2.0 seconds after the picture", "Audio track 1 ends 18.0 seconds before the file", "Audio track 3 without a language"].allSatisfy(found.contains), "\(found)")
+    check("missing details can be added", odd.problems.filter(\.canBeFixed).map(\.text) == ["No title", "No description"], "\(odd.problems)")
+    let copied = FileReport.text(disc, mp4, check: bed)
+    check("report as text", copied.contains("a.mkv") && !copied.contains(dir.path) && copied.contains("Video\n- Format: HEVC (H.265), Main 10, level 5.1\n") && copied.contains("- Profile: 7 (disc) | 8.1") && copied.contains("Worth a look"), copied)
 }
 
 print("Already converted")

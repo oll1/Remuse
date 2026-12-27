@@ -22,6 +22,7 @@ final class InfoFile: Identifiable {
             do {
                 let new = try await FileReport.read(url)
                 report = new
+                report?.repairs = await new.readRepairs()
                 if new.canReadDolby { report?.details = try await new.readDetails() }
             } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
@@ -33,8 +34,16 @@ final class InfoFile: Identifiable {
 final class InfoModel {
     private(set) var files: [InfoFile] = []
     var onlyDifferences = false
-    @ObservationIgnored private var measuring: Task<Void, Never>?
-    private(set) var isMeasuring = false
+    /// Reading whole files, one thing at a time
+    enum Work { case measuring, comparing }
+    private(set) var work: Work?
+    @ObservationIgnored private var working: Task<Void, Never>?
+    /// What comparing all frames found
+    private(set) var check: [FrameCheck.Line] = []
+    private(set) var checkError: String?
+    enum Page { case details, picture }
+    var page = Page.details
+    let stills = StillModel()
 
     var sections: [FileReport.Section] {
         // While one file is read, nothing is marked as different
@@ -51,6 +60,8 @@ final class InfoModel {
     /// Files with layers that were not measured yet
     var toMeasure: [InfoFile] { files.filter { $0.report?.canReadDolby == true && $0.report?.measured == nil } }
 
+    var canCompare: Bool { files.count > 1 && files.allSatisfy { $0.report != nil } && check.isEmpty }
+
     /// Replaces what is shown
     func show(_ urls: [URL]) {
         while !files.isEmpty { close(files[0]) }
@@ -61,6 +72,7 @@ final class InfoModel {
     func add(_ urls: [URL]) {
         let new = urls.flatMap(VideoFiles.find).prefix(2)
         if new.count == 2 { while !files.isEmpty { close(files[0]) } } else if new.count == 1, files.count == 2 { close(files[1]) }
+        forget()
         for url in new {
             let file = InfoFile(url: url)
             files.append(file)
@@ -69,7 +81,8 @@ final class InfoModel {
     }
 
     func close(_ file: InfoFile) {
-        if file.progress != nil { stopMeasuring() }
+        if file.progress != nil || work == .comparing { stop() }
+        forget()
         file.task?.cancel()
         files.removeAll { $0.id == file.id }
     }
@@ -84,10 +97,10 @@ final class InfoModel {
 
     /// One after the other, which is faster on hard disks
     func measure() {
-        guard !isMeasuring else { return }
-        isMeasuring = true
-        measuring = Task {
-            defer { isMeasuring = false }
+        guard work == nil else { return }
+        work = .measuring
+        working = Task {
+            defer { work = nil }
             for file in toMeasure where !Task.isCancelled && files.contains(where: { $0.id == file.id }) {
                 file.progress = 0
                 defer { file.progress = nil }
@@ -98,5 +111,40 @@ final class InfoModel {
             }
         }
     }
-    func stopMeasuring() { measuring?.cancel() }
+    func stop() { working?.cancel() }
+
+    /// Picture and sound of both files
+    func compare() {
+        guard work == nil, files.count > 1, let left = files[0].report, let right = files[1].report else { return }
+        let files = files
+        (work, check, checkError) = (.comparing, [], nil)
+        working = Task {
+            defer {
+                work = nil
+                for file in files { file.progress = nil }
+            }
+            for file in files { file.progress = 0 }
+            do {
+                let found = try await FrameCheck.run(left, right) { side, value in
+                    Task { @MainActor in
+                        guard self.work == .comparing else { return }
+                        files[side].progress = value
+                    }
+                }
+                // Another file may have been opened in the meantime
+                if !Task.isCancelled, self.files.map(\.id) == files.map(\.id) { check = found }
+            } catch { if !Task.isCancelled { checkError = error.localizedDescription } }
+        }
+    }
+
+    private func forget() {
+        (check, checkError) = ([], nil)
+        stills.clear()
+    }
+
+    func copyText() {
+        guard let left = files.first?.report else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(FileReport.text(left, files.count > 1 ? files[1].report : nil, check: check), forType: .string)
+    }
 }

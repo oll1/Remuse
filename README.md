@@ -5,7 +5,7 @@ Turns Blu-ray and 4K UHD remuxes (MKV, e.g. from MakeMKV) into MP4 files for Qui
 - **Video:** H.264 and HEVC are copied untouched, including HDR10. HEVC is tagged `hvc1`, which Apple players need. Files with VC-1, used by some older Blu-rays, are skipped with a warning, because Apple devices can't play it. The app keeps the Dolby Vision of discs by converting it to profile 8.1 for Apple devices. It shows whether the second picture layer of the disc has extra detail (FEL), which gets lost, or not (MEL). Without "Keep Dolby Vision", it is saved as HDR10. Profile 5, used by streaming services, has no HDR10 picture and is skipped.
 - **Audio:** converted to ALAC (lossless, default) or E-AC-3. The English track is picked automatically, otherwise the default track. The app can include more tracks, such as German. 7.1 is mixed down to 5.1. The app can add the original TrueHD or Atmos track unchanged after it, or use only that one (Format: Dolby Atmos). With only that one, Apple devices play no sound. The size of each choice is shown next to it. Apple's players ignore that track, others can play it.
 - **Subtitles:** English tracks are included. Image subtitles (PGS) are converted to text with the text recognition built into macOS, so small typos are possible.
-- **Tags:** movie or series, season and episode, plus chapters and the HD/4K flag. Also description, date, genre and network.
+- **Tags:** movie or series, season and episode, plus chapters and the HD/4K flag. Also description, date, genre and network, when the MP4 was created, and the versions of Remuse and ffmpeg that made it.
 
 Step-by-step instructions, troubleshooting and design decisions are in the [runbook](RUNBOOK.md).
 
@@ -32,6 +32,10 @@ Drop in MKV files or a folder (subfolders are included), check the title and tra
 - **File names** fill in the fields, for example `Movie (2022) - 2160p.mkv` or `Show (2015) - S01E02 - Episode Title.mkv`.
 - **Rip Blu-rays and DVDs** with [MakeMKV](https://www.makemkv.com): switch to the Rip view and insert a disc. Its titles are read, and the movie or episodes are preselected. The lengths from TMDB help to check the episode numbers. Choose the title, press Rip, and series are converted to MP4 right afterwards. Movies stay MKV.
 - **Info:** the third view shows what is inside a file: video, HDR, Dolby Vision, audio, subtitles, details and chapters. Drop two files, such as an MKV and its MP4, to compare them. Differences are marked, and a score from 0 to 100 helps to decide which one to keep. It also shows signs of re-encoding, and whether the file plays on Apple devices. "Measure Dolby Vision Layers" reads the whole file and shows how big the second layer is.
+  - "Compare Every Frame" checks whether picture and sound of two files are bit-identical.
+  - "Picture" shows the same frame of both files, side by side or split, with zoom.
+  - "Worth a look" lists what is missing or odd, such as subtitles, chapters or a wrong default track. Remuse can fix some of it.
+  - The whole report can be copied as text.
 - **Progress on the Dock icon:** an orange bar for ripping, a blue one for converting.
 - **Audio:** the best English track is chosen: lossless first, then the most channels. A rip only contains this one, unless you choose more languages.
 - **Touch Bar:** shows the queue, the progress and a Start/Stop button while the app is in front.

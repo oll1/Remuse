@@ -10,7 +10,7 @@ struct ContentView: View {
             switch model.tab {
             case .convert: QueueView(model: model)
             case .rip: DiscView(model: model, disc: model.disc)
-            case .info: InfoView(info: model.info)
+            case .info: InfoView(model: model, info: model.info)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {

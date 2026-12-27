@@ -65,15 +65,21 @@ public struct QualityCheck: Sendable, Equatable {
     /// Fields for side data, for example of E-AC-3, can follow and are ignored.
     /// The video is always stream 0, followed by the audio, see `arguments`.
     static func parse(_ text: String) throws -> Checksums {
+        let found = hashes(text)
+        var audio: [String] = []
+        while let next = found["\(audio.count + 1)"] { audio.append(next) }
+        guard let v = found["0"], !audio.isEmpty else { throw RemuxError("The checksums could not be read.") }
+        return Checksums(video: v, audio: audio.joined(separator: " "))
+    }
+
+    /// By the number of the stream
+    static func hashes(_ text: String) -> [String: String] {
         var found: [String: String] = [:]
         for line in text.split(whereSeparator: \.isNewline) where !line.hasPrefix("#") {
             let p = line.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
             if p.count >= 3 { found[p[0]] = p[2] }
         }
-        var audio: [String] = []
-        while let next = found["\(audio.count + 1)"] { audio.append(next) }
-        guard let v = found["0"], !audio.isEmpty else { throw RemuxError("The checksums could not be read.") }
-        return Checksums(video: v, audio: audio.joined(separator: " "))
+        return found
     }
 
     init(video: Result, audio: Result) { self.video = video; self.audio = audio }

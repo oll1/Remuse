@@ -25,11 +25,15 @@ How to run, check and repair Remuse, and why it works the way it does. Features 
 
 ## Look into a file or compare two
 
-1. Switch to the Info view (the "i" at the top, or ⌘3) and drop in one or two files. Or right-click a file in the queue and choose "Show Info" or "Compare with the Original".
+1. Switch to the Info view (the "i" at the top, or ⌘3) and drop in one or two files. Or press "Compare" on a converted file, or right-click any file in the queue and choose "Show Info".
 2. Differences have an orange background and a ≠ sign. The filter button at the top hides everything else.
 3. For Dolby Vision, "Measure Dolby Vision Layers" shows the size of the second layer, the Dolby data and the picture. The whole file is read: less than a minute for 20 GB from the internal disk, longer from a network drive.
 
-- An MKV and its MP4 always differ in some points, such as the container and the names of the tracks. "Size of the picture" should be the same. It is only a size: whether the video is bit-identical is checked while converting.
+4. "Compare Every Frame" reads both files completely and says for the picture and each audio track whether it is bit-identical, an exact 5.1 mix, or has no identical track. Files that were compressed again are always different. A 4K episode of 53 minutes takes a few minutes. Dolby Vision is not compared.
+5. "Picture" at the top shows one frame of each file. If a scene starts earlier or later in the right file, move it with the buttons next to "Right file" until "Identical frame" appears or the pictures match. The detail of the FEL layer is not visible, because ffmpeg can't show it.
+6. Points with a wrench under "Worth a look" can be repaired: "Fix in the Queue" opens the MP4 there, and Start updates it without converting again.
+
+- An MKV and its MP4 always differ in some points, such as the container and the names of the tracks. "Size of the picture" should be the same. It is only a size: use "Compare Every Frame" for certainty.
 - The score has 60 points for the picture (resolution 20, HDR 12, not re-encoded 10, bits per pixel 18), 30 for the best English sound (format 15, channels 10, Atmos or DTS:X 5) and 10 for extras (full subtitles 6, chapters 4). Up to 3 points apart counts as equal. It rates what is in the file, not how good it looks, so watch a scene before deleting anything.
 - "Re-encoded" looks for the marks of x264 and x265 and the tags of ffmpeg and HandBrake. "No sign of it" is no proof, because marks can be removed. Some discs are made with x264 themselves, which is only noticed in files from MakeMKV.
 - "Plays on Apple devices" is about Apple's own player. Apps such as Infuse play more. The rules were tested with `App/player-test.sh` on an Intel Mac with macOS 26 and an M4 Pro with macOS 27. Only AV1 and 10-bit H.264 differed: they play on the M4, but not on the Intel Mac. iPhone and Apple TV were not tested. It is not part of the score.
@@ -217,6 +221,7 @@ Check what is listed before deleting it.
 | The Info view matches tracks by language and content, not by their number | The MP4 can have them in another order. Full subtitles are never put next to signs. A missing track counts as one difference |
 | Playing on Apple devices gives no points | Otherwise a worse file could win only because it plays everywhere |
 | Bits per pixel count up to 0.2 in HEVC | More hardly helps, and the MP4 should not lose points for the missing second layer. H.264 needs about 1.7 times as much |
+| macOS converts the colors of frames, not ffmpeg | ffmpeg from Homebrew has no filter that shows HDR correctly |
 | The layers are only measured on request | The size of the second layer is stored nowhere, so all of the file has to be read |
 | Nothing is ripped without pressing Rip | Opening the Rip view only reads the titles |
 | No cast, director or age rating | Apple stores them in a special format that needs an extra tool |

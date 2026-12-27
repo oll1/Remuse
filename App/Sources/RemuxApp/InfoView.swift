@@ -3,6 +3,7 @@ import SwiftUI
 
 /// What is inside a file, or the differences between two
 struct InfoView: View {
+    let model: QueueModel
     @Bindable var info: InfoModel
     @State private var isDropTarget = false
 
@@ -20,7 +21,7 @@ struct InfoView: View {
                 VStack(spacing: 0) {
                     header
                     Divider()
-                    table
+                    if info.page == .picture { StillView(info: info, stills: info.stills) } else { table }
                 }
             }
         }
@@ -36,7 +37,16 @@ struct InfoView: View {
         .toolbar {
             ToolbarItem { Spacer() }
             ToolbarItemGroup {
-                if info.files.count > 1 {
+                if !info.files.isEmpty {
+                    Picker("Page", selection: $info.page) {
+                        Text("Details").tag(InfoModel.Page.details)
+                        Text("Picture").tag(InfoModel.Page.picture)
+                    }
+                    .pickerStyle(.segmented)
+                    .help("Show the details or a frame of the video")
+                    Button("Copy Report", systemImage: "doc.on.doc") { info.copyText() }.help("Copy everything as text").disabled(info.isReading)
+                }
+                if info.files.count > 1, info.page == .details {
                     Toggle("Only Differences", systemImage: "line.3.horizontal.decrease.circle", isOn: $info.onlyDifferences)
                         .help("Show only what is different")
                 }
@@ -59,18 +69,30 @@ struct InfoView: View {
             if let verdict = info.verdict {
                 Label(verdict, systemImage: "scalemass").textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
-            if info.isMeasuring || !info.toMeasure.isEmpty {
+            ForEach(info.check) { line in
+                Label { Text(line.text).textSelection(.enabled) } icon: {
+                    Image(systemName: line.isSame ? "checkmark.circle.fill" : "notequal.circle.fill").foregroundStyle(line.isSame ? .green : .orange)
+                }
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
+            if let error = info.checkError { Text(error).font(.callout).foregroundStyle(.red).textSelection(.enabled) }
+            if info.work != nil {
                 HStack {
-                    if info.isMeasuring {
-                        ProgressView().controlSize(.small)
-                        Text("Reading the whole file…").foregroundStyle(.secondary)
-                        Button("Stop") { info.stopMeasuring() }
-                    } else {
-                        Button("Measure Dolby Vision Layers") { info.measure() }.disabled(info.isReading)
-                        Text("Shows the size of the second layer. The whole file is read, which can take minutes from a network drive.").foregroundStyle(.secondary)
-                    }
+                    ProgressView().controlSize(.small)
+                    Text(info.work == .comparing ? "Comparing picture and sound…" : "Reading the whole file…").foregroundStyle(.secondary)
+                    Button("Stop") { info.stop() }
                 }
                 .font(.callout)
+            } else if info.canCompare || !info.toMeasure.isEmpty {
+                HStack {
+                    if info.canCompare {
+                        Button("Compare Every Frame") { info.compare() }.help("Checks whether picture and sound are bit-identical")
+                    }
+                    if !info.toMeasure.isEmpty { Button("Measure Dolby Vision Layers") { info.measure() }.help("Shows the size of the second layer") }
+                    Text("Reads everything, which can take minutes.").foregroundStyle(.secondary)
+                }
+                .font(.callout)
+                .disabled(info.isReading)
             }
         }
         .padding()
@@ -93,6 +115,7 @@ struct InfoView: View {
         let sections = info.sections
         return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                if !info.isReading, info.files.contains(where: { $0.report?.problems.isEmpty == false }) { problems }
                 if sections.isEmpty, info.onlyDifferences, !info.isReading { Text("No differences").foregroundStyle(.secondary) }
                 ForEach(sections) { section in
                     VStack(alignment: .leading, spacing: 0) {
@@ -105,6 +128,32 @@ struct InfoView: View {
                 }
             }
             .padding()
+        }
+    }
+
+    private var problems: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Columns {
+                Text("Worth a look").font(.headline)
+            } left: {
+                problems(of: info.files[0])
+            } right: {
+                if info.files.count > 1 { problems(of: info.files[1]) }
+            }
+        }
+    }
+    private func problems(of file: InfoFile) -> some View {
+        let found = file.report?.problems ?? []
+        return VStack(alignment: .leading, spacing: 4) {
+            if found.isEmpty, file.report != nil { Text("Nothing").foregroundStyle(.secondary) }
+            ForEach(found) { problem in
+                Label { Text(problem.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true) } icon: {
+                    Image(systemName: problem.canBeFixed ? "wrench.adjustable" : "exclamationmark.circle").foregroundStyle(.orange)
+                }
+            }
+            if found.contains(where: \.canBeFixed) {
+                Button("Fix in the Queue") { model.showInQueue(file.url) }.help("The points with a wrench can be repaired without converting again").padding(.top, 2)
+            }
         }
     }
 
@@ -131,7 +180,7 @@ struct InfoView: View {
 }
 
 /// The same widths in the header and all rows
-private struct Columns<Label: View, Left: View, Right: View>: View {
+struct Columns<Label: View, Left: View, Right: View>: View {
     @ViewBuilder let label: Label
     @ViewBuilder let left: Left
     @ViewBuilder let right: Right
