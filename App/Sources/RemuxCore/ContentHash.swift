@@ -30,6 +30,8 @@ public struct ContentHash: Sendable, Equatable {
         else { return nil }
         (video, audio) = (String(h.1), h.2.split(separator: ",").map(String.init))
     }
+    /// For the report
+    var origin: String { (kind == .md5 ? "MD5" : "XXH3 with 128 bits") + (added.map { ", added on \($0)" } ?? ", made when converting") }
     private static func text(in tags: [String: String]) -> String { tags.first { $0.key.uppercased() == tag }?.value ?? "" }
     init?(tags: [String: String]) { self.init(Self.text(in: tags)) }
     /// Also those of a newer version, which are left alone

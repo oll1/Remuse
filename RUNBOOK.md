@@ -129,7 +129,7 @@ The "…" menu at the top works on the whole list:
 - **Quick Check for Damage** reads 16 MB from 64 places of each file. It finds files that were cut off or damaged in larger areas, but not a single wrong bit.
 - **Full Check for Damage** reads everything and finds every change. A network drive with 110 MB/s needs about 2.5 hours per TB. It can be stopped at any time: files that were completely checked in the last 14 days are left out the next time. Right-click files to check only these.
 
-MP4s converted or updated since December 27, 2026 contain checksums of their picture and sound. The full check always compares them, so it also finds damage from before the first check, and still works after a file was edited. In the Info view, "Check for Damage" does the same for a single file. Subtitles, chapters and details are not part of these checksums.
+MP4s converted or updated since December 27, 2026 contain checksums of their picture and sound. The full check always compares them, so it also finds damage from before the first check, and still works after a file was edited. In the Info view, "Check for Damage" does the same for a single file, and each checksum is shown next to its track. Two MP4s with the same checksum have exactly the same picture or sound. Subtitles, chapters and details are not part of these checksums.
 
 For all other files, the first check only remembers them. From then on, a file with other content but the same size and date is reported as damaged. Then restore it from a backup or convert it again. What the check remembers is only on this Mac, in `~/Library/Application Support/Remuse/Checksums.json`. If your NAS uses Btrfs or ZFS, its own "scrub" does the same without the network.
 

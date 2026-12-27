@@ -142,12 +142,15 @@ public struct FileReport: Sendable {
         func isOn(_ s: Probe.Stream, _ name: String) -> Bool { s.disposition?[name] == 1 }
 
         let tags = Dictionary((probe.format?.tags ?? [:]).map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { a, _ in a })
+        // Next to the tracks they belong to
+        let hash = ContentHash(tags: tags), audioHashes = hash?.audio.count == streams.count { $0.codec_type == "audio" } ? hash?.audio ?? [] : []
+        let hashLabel = "Checksum (\(hash?.kind == .md5 ? "MD5" : "XXH3"))"
         let container = probe.format?.format_name ?? ""
         let general = lines([
             ("Container", container.contains("matroska") ? "Matroska (MKV)" : container.contains("mp4") ? "MP4" : container == "mpegts" ? "Blu-ray stream (M2TS)" : container),
             ("Size", bytes.map(Self.size)), ("Length", length > 0 ? formatDuration(length) : nil), ("Bit rate", rate(bytes)),
             ("Title", tags["title"]), ("Created at", tags["creation_time"].map(Self.localTime)), ("Created by", tags["encoder"]),
-            ("Cover picture", streams.contains(where: isPicture) ? "Yes" : nil), ("Checksums", ContentHash(tags: tags) == nil ? nil : "Stored in the file"),
+            ("Cover picture", streams.contains(where: isPicture) ? "Yes" : nil), ("Checksums", hash?.origin),
         ])
 
         let codec = v.codec_name ?? "", width = v.width ?? 0, height = v.height ?? 0
@@ -178,7 +181,7 @@ public struct FileReport: Sendable {
                 return "\(low.formatted(.number.precision(.fractionLength(0...4)).locale(Self.locale))) to \(Self.number(Int(high))) nits"
             }),
             ("Brightest pixel (MaxCLL)", light?.max_content.map { $0 > 0 ? "\(Self.number($0)) nits" : "Not given" }), ("Brightest frame (MaxFALL)", light?.max_average.map { $0 > 0 ? "\(Self.number($0)) nits" : "Not given" }),
-            ("Bit rate", rate(videoBytes)), ("Size", videoBytes.map(Self.size)),
+            ("Bit rate", rate(videoBytes)), ("Size", videoBytes.map(Self.size)), (hashLabel, hash?.video),
         ])
 
         let audio = streams.filter { $0.codec_type == "audio" }.enumerated().map { i, s in
@@ -190,6 +193,7 @@ public struct FileReport: Sendable {
                     ("Track", "\(i + 1)"), ("Name", s.tags?["title"] ?? s.tags?["name"]), ("Language", language(s)), ("Format", format), ("Channels", s.channels.map(AudioTrack.layoutName)),
                     ("Sample rate", s.sample_rate.flatMap { Double($0) }.map { "\(($0 / 1000).formatted(.number.precision(.fractionLength(0...1)).locale(Self.locale))) kHz" }), ("Bit depth", depth > 0 ? "\(depth) bit" : nil),
                     ("Bit rate", rate(bytes)), ("Size", bytes.map(Self.size)), ("Default", isOn(s, "default") ? "Yes" : "No"), ("Commentary", isOn(s, "comment") ? "Yes" : nil),
+                    (hashLabel, audioHashes.indices.contains(i) ? audioHashes[i] : nil),
                 ]))
         }
         let words = streams.filter { $0.codec_type == "subtitle" }
@@ -216,7 +220,7 @@ public struct FileReport: Sendable {
             isFromMakeMKV: program.contains("makemkv"), encoder: encoder(in: start, tag: v.tags?.first { $0.key.lowercased() == "encoder" }?.value ?? "", program: program))
         return FileReport(
             url: url, duration: length, general: general, video: video, tags: Self.details(tags), chapters: chapters, audio: audio, subtitles: subtitles, dolby: dolby, width: width, height: height, picture: picture,
-            contentHash: ContentHash(tags: tags))
+            contentHash: hash)
     }
 
     private static func details(_ tags: [String: String]) -> [Row] {
@@ -397,7 +401,9 @@ public struct FileReport: Sendable {
             }
             return Section(title: title, lines: labels.map { label in
                 let l = value(a, label), r = value(b, label)
-                return Line(label: label, left: l, right: r, isDifferent: isPair && l != r && (!isMissing || label == "Track"))
+                // A file without checksums says nothing about its content
+                let isUnknown = label.hasPrefix("Checksum") && (l == nil || r == nil)
+                return Line(label: label, left: l, right: r, isDifferent: isPair && l != r && !isUnknown && (!isMissing || label == "Track"))
             }, isMissing: isMissing)
         }
         func tracks(_ title: String, _ a: [Track], _ b: [Track], _ rules: [(Track, Track) -> Bool]) -> [Section] {

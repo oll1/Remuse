@@ -50,6 +50,10 @@ func checkStoredHashes(_ output: URL, source: URL, in folder: URL) async throws 
     let report = try await FileReport.read(mp4)
     check("hash: shown in the report", report.contentHash == stored && report.general.contains { $0.label == "Checksums" } && !report.tags.contains { $0.value.contains("video=") })
 
+    let shown = FileReport.sections(report, nil).flatMap(\.lines).filter { $0.label == "Checksum (XXH3)" }.map(\.left)
+    check("hash: shown next to the tracks", shown == [stored.video, stored.audio[0]], "\(shown)")
+    let plain = try await FileReport.read(source), pair = FileReport.sections(plain, report).flatMap(\.lines).filter { $0.label.hasPrefix("Checksum") }
+    check("hash: a file without them is not different", pair.count == 3 && !pair.contains(where: \.isDifferent), "\(pair)")
     // First seen by the damage check, then edited
     let sums = DamageCheck(nil)
     check("hash: quick check does not use it", try await DamageCheck(nil).check(mp4, full: false) == .new)
