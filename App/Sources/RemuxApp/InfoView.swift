@@ -6,6 +6,7 @@ struct InfoView: View {
     let model: QueueModel
     @Bindable var info: InfoModel
     @State private var isDropTarget = false
+    @State private var asksToCopy = false
 
     var body: some View {
         Group {
@@ -57,6 +58,7 @@ struct InfoView: View {
                     }
                     .pickerStyle(.segmented)
                     .help("Show the details or a frame of the video")
+                    copyDetails
                     checksums
                     Button("Copy Report", systemImage: "doc.on.doc") { info.copyText() }.help("Copy everything as text").disabled(info.isReading)
                 }
@@ -68,6 +70,23 @@ struct InfoView: View {
                 Button("Open Files", systemImage: "plus") { info.choose() }.help("Open one file, or two to compare them")
             }
         }
+    }
+
+    private var copyDetails: some View {
+        let mkv = info.toCopy?.to.url, isInUse = model.items.contains { $0.url == mkv && $0.state == .running }, hasTool = model.tools.mkvToolNix?.works == true
+        return Button("Copy Details to MKV", systemImage: info.isCopied ? "text.badge.checkmark" : "text.badge.plus") {
+            if info.differsInLength { asksToCopy = true } else { info.copyDetails() }
+        }
+        .help(!hasTool ? "Copy Details to MKV: needs MKVToolNix, which can be installed in Terminal with “brew install mkvtoolnix”"
+            : isInUse ? "Copy Details to MKV: not while the file is converted"
+            : info.toCopy == nil ? "Copy Details to MKV: open an MKV and its MP4 next to each other"
+            : info.isCopied ? "Copied: the MKV has the details of the MP4 now. Click to copy them again."
+            : "Copy Details to MKV: title, description, cover and so on, as they are in the MP4. Picture and sound are not changed.")
+        .foregroundStyle(info.isCopied ? AnyShapeStyle(.green) : AnyShapeStyle(.primary))
+        .disabled(!info.canCopy || !hasTool || isInUse)
+        .confirmationDialog("These files have different lengths", isPresented: $asksToCopy) {
+            Button("Copy Anyway") { info.copyDetails() }
+        } message: { Text("They may not be the same movie or episode. The title and details in the MKV would be replaced by those of the MP4.") }
     }
 
     @ViewBuilder private var checksums: some View {
@@ -111,8 +130,8 @@ struct InfoView: View {
             if info.work != nil {
                 HStack {
                     ProgressView().controlSize(.small)
-                    Text(info.work == .comparing ? "Comparing picture and sound…" : info.work == .adding ? "Reading the whole file for its checksums…" : "Reading the whole file…").foregroundStyle(.secondary)
-                    Button("Stop") { info.stop() }
+                    Text(info.work == .comparing ? "Comparing picture and sound…" : info.work == .copying ? "Copying the details…" : info.work == .adding ? "Reading the whole file for its checksums…" : "Reading the whole file…").foregroundStyle(.secondary)
+                    if info.work != .copying { Button("Stop") { info.stop() } }
                 }
                 .font(.callout)
             } else if info.canCompare || !info.toMeasure.isEmpty {

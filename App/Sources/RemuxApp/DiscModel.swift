@@ -34,6 +34,7 @@ final class DiscModel {
     var converts = Preferences.convertsRips(of: .tvShow) { didSet { Preferences.setConvertsRips(converts, of: kind) } }
 
     /// Stored in the MKV after ripping, for all discs
+    var addsDetails = Preferences.addsDetailsToRips { didSet { Preferences.addsDetailsToRips = addsDetails } }
     var addsChecksums = Preferences.addsChecksumsToRips { didSet { Preferences.addsChecksumsToRips = addsChecksums } }
 
     /// Ripped besides English, for all discs that have them
@@ -314,6 +315,7 @@ final class DiscModel {
                         let rip = try await MakeMKV().rip(title, of: disc, in: drive, to: target, languages: languages) { progress in
                             Task { @MainActor in if self.rips[title.id] == .running { self.progress = progress } }
                         }
+                        if addsDetails, queue?.tools.mkvToolNix?.works == true, rip.isComplete { await addDetails(rip.file, settings) }
                         // Before converting, so that the MP4 can remember the ID of the MKV
                         if addsChecksums, queue?.tools.mkvToolNix?.works == true, rip.isComplete { await addChecksums(rip.file, title.id) }
                         rips[title.id] = .done(rip)
@@ -338,6 +340,12 @@ final class DiscModel {
     }
 
     /// The file is fine without them, so a problem is only shown
+    private func addDetails(_ file: URL, _ settings: JobSettings) async {
+        progress = .init(step: "Adding details")
+        do {
+            if let problem = try await queue?.addDetails(to: file, settings, tmdbID: tmdbID), !Task.isCancelled { error = "\(file.lastPathComponent) was ripped, but some details are missing: \(problem)" }
+        } catch { if !Task.isCancelled { self.error = "\(file.lastPathComponent) was ripped, but without details: \(error.localizedDescription)" } }
+    }
     private func addChecksums(_ file: URL, _ id: Int) async {
         let start = Date()
         progress = .init(step: "Adding checksums")

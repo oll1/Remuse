@@ -1,6 +1,6 @@
 import Foundation
 
-/// Stores checksums in MKVs, with the tools of MKVToolNix. Only the tags are changed, picture and sound are not moved or copied.
+/// Stores checksums and details in MKVs, with the tools of MKVToolNix. Only the tags are changed, picture and sound are not moved or copied.
 public enum MKVTags {
     public static func isSupported(_ url: URL) -> Bool { url.pathExtension.lowercased() == "mkv" }
 
@@ -26,46 +26,73 @@ public enum MKVTags {
         try await Task.detached { try await set(hash.changes, in: url, before) }.value
     }
 
-    /// Other tags stay
     static func set(_ changes: [Metadata.Change], in url: URL, _ before: MediaInfo) async throws {
-        guard let edit = locate("mkvpropedit"), let extract = locate("mkvextract") else { throw RemuxError("MKVToolNix was not found.") }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("Remuse-\(UUID().uuidString).xml")
-        defer { try? FileManager.default.removeItem(at: file) }
-        _ = try await ProcessRunner.output(extract, [url.path, "tags", file.path])
-        let old = (try? Data(contentsOf: file)) ?? Data()
-        try merged(old, changes).write(to: file)
-        var failure: Error?
-        // Also ends with an error when there are only warnings
-        do { _ = try await ProcessRunner.output(edit, [url.path, "--tags", "global:" + file.path]) } catch { failure = error }
-        let after = try await MediaInfo.read(url)
-        guard changes.allSatisfy({ after.tags[$0.key] == $0.value }) else { throw failure ?? RemuxError("The checksums could not be read back.") }
-        guard after.audio == before.audio, after.subtitles == before.subtitles, after.videoCodec == before.videoCodec, abs(after.duration - before.duration) < 0.1,
-            before.tags.allSatisfy({ tag in changes.contains { $0.key == tag.key } || after.tags[tag.key] == tag.value })
-        else { throw RemuxError("The checksums were added, but the file looks different than before. Please check it.") }
+        let tags = changes.map { (MKVDetails.Tag(level: 50, name: $0.key), $0.value) }
+        try await edit(url, before, add: tags) { after in changes.allSatisfy { after.tags[$0.key] == $0.value } }
     }
 
-    /// All tags for the whole file, with the new ones. Those for tracks and chapters are left out, because they are not replaced.
-    static func merged(_ old: Data, _ changes: [Metadata.Change]) throws -> Data {
-        let tags = XMLElement(name: "Tags"), names = Set(changes.map(\.key))
+    /// Other tags and attachments stay. `isRight` checks what was read back.
+    static func edit(_ url: URL, _ before: MediaInfo, title: String? = nil, drop: [MKVDetails.Tag] = [], add: [(MKVDetails.Tag, String)], cover: Poster? = nil, isRight: (MediaInfo) -> Bool) async throws {
+        guard let edit = locate("mkvpropedit"), let extract = locate("mkvextract") else { throw RemuxError("MKVToolNix was not found.") }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Remuse-\(UUID().uuidString)"), file = folder.appendingPathComponent("tags.xml")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        _ = try await ProcessRunner.output(extract, [url.path, "tags", file.path])
+        let old = (try? Data(contentsOf: file)) ?? Data()
+        try merged(old, drop: drop, add).write(to: file)
+        var arguments = [url.path]
+        if let title { arguments += ["--edit", "info", "--set", "title=\(title)"] }
+        arguments += ["--tags", "global:" + file.path]
+        if let cover {
+            for name in try await Poster.names(in: url) where ["cover.jpg", "cover.jpeg", "cover.png"].contains(name.lowercased()) { arguments += ["--delete-attachment", "name:\(name)"] }
+            let name = cover.isPNG ? "cover.png" : "cover.jpg", picture = folder.appendingPathComponent(name)
+            try cover.data.write(to: picture)
+            arguments += ["--attachment-name", name, "--attachment-mime-type", cover.isPNG ? "image/png" : "image/jpeg", "--add-attachment", picture.path]
+        }
+        var failure: Error?
+        // Also ends with an error when there are only warnings
+        do { _ = try await ProcessRunner.output(edit, arguments) } catch { failure = error }
+        let after = try await MediaInfo.read(url)
+        guard isRight(after) else { throw failure ?? RemuxError("What was added could not be read back.") }
+        if let cover { guard try await Poster.inside(url) == cover else { throw failure ?? RemuxError("The cover could not be read back.") } }
+        // Tags with a language are there twice, such as GENRE and GENRE-eng
+        let changed = Set((drop + add.map(\.0)).map { $0.name == "PART_NUMBER" && $0.level == 50 ? "track" : $0.name } + (title == nil ? [] : ["title"]))
+        func isChanged(_ key: String) -> Bool { changed.contains(String(key.split(separator: "/").last?.split(separator: "-").first ?? "")) }
+        guard after.audio == before.audio, after.subtitles == before.subtitles, after.videoCodec == before.videoCodec, abs(after.duration - before.duration) < 0.1,
+            before.tags.allSatisfy({ isChanged($0.key) || after.tags[$0.key] == $0.value }), after.hasCover == (before.hasCover || cover != nil)
+        else { throw RemuxError("The tags were added, but the file looks different than before. Please check it.") }
+    }
+
+    /// All tags for the whole file, with the new ones instead of old ones with the same name and level.
+    /// Those for tracks and chapters are left out, because they are not replaced.
+    static func merged(_ old: Data, drop: [MKVDetails.Tag] = [], _ add: [(MKVDetails.Tag, String)]) throws -> Data {
+        let tags = XMLElement(name: "Tags"), names = drop + add.map(\.0)
         if !old.isEmpty {
             for tag in try XMLDocument(data: old).rootElement()?.elements(forName: "Tag") ?? [] {
                 let targets = tag.elements(forName: "Targets").flatMap { $0.children ?? [] }
                 guard !targets.contains(where: { $0.name?.hasSuffix("UID") == true && $0.stringValue != "0" }) else { continue }
-                for simple in tag.elements(forName: "Simple") where names.contains(simple.elements(forName: "Name").first?.stringValue ?? "") { simple.detach() }
+                let level = targets.first { $0.name == "TargetTypeValue" }.flatMap { Int($0.stringValue ?? "") } ?? 50
+                for simple in tag.elements(forName: "Simple") where names.contains(.init(level: level, name: simple.elements(forName: "Name").first?.stringValue ?? "")) { simple.detach() }
                 guard !tag.elements(forName: "Simple").isEmpty else { continue }
                 tag.detach()
                 tags.addChild(tag)
             }
         }
-        let own = XMLElement(name: "Tag")
-        own.addChild(XMLElement(name: "Targets"))
-        for change in changes {
-            let simple = XMLElement(name: "Simple")
-            simple.addChild(XMLElement(name: "Name", stringValue: change.key))
-            simple.addChild(XMLElement(name: "String", stringValue: change.value))
-            own.addChild(simple)
+        for level in Set(add.map(\.0.level)).sorted(by: >) {
+            let own = XMLElement(name: "Tag"), targets = XMLElement(name: "Targets")
+            own.addChild(targets)
+            if level != 50 {
+                targets.addChild(XMLElement(name: "TargetTypeValue", stringValue: "\(level)"))
+                targets.addChild(XMLElement(name: "TargetType", stringValue: level == 70 ? "COLLECTION" : "SEASON"))
+            }
+            for (tag, value) in add where tag.level == level {
+                let simple = XMLElement(name: "Simple")
+                simple.addChild(XMLElement(name: "Name", stringValue: tag.name))
+                simple.addChild(XMLElement(name: "String", stringValue: value))
+                own.addChild(simple)
+            }
+            tags.addChild(own)
         }
-        tags.addChild(own)
         let document = XMLDocument(rootElement: tags)
         (document.version, document.characterEncoding) = ("1.0", "UTF-8")
         return document.xmlData

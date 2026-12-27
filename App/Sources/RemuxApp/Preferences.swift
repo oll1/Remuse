@@ -72,6 +72,11 @@ enum Preferences {
         set { UserDefaults.standard.set(newValue.sorted(), forKey: "ripLanguages") }
     }
 
+    static var addsDetailsToRips: Bool {
+        get { UserDefaults.standard.object(forKey: "addsDetailsToRips") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "addsDetailsToRips") }
+    }
+
     static var addsChecksumsToRips: Bool {
         get { UserDefaults.standard.bool(forKey: "addsChecksumsToRips") }
         set { UserDefaults.standard.set(newValue, forKey: "addsChecksumsToRips") }

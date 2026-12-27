@@ -22,6 +22,8 @@ public struct FileReport: Sendable {
     public let url: URL
     public let duration: Double
     let general: [Row], video: [Row], tags: [Row], chapters: [Row]
+    /// Something that can be copied to an MKV
+    public var hasDetails: Bool { !tags.isEmpty || general.contains { ["Title", "Cover picture"].contains($0.label) } }
     let audio: [Track], subtitles: [Track]
     let dolby: Dolby?
     let width: Int, height: Int
@@ -229,7 +231,7 @@ public struct FileReport: Sendable {
             codec: codec, tag: v.codec_tag_string ?? "", depth: Self.depth(pixels), hdr: hdr, transfer: v.color_transfer ?? "", primaries: v.color_primaries ?? "", start: startTime(v), frameRate: frames, bytes: videoBytes, fileBytes: bytes, isMP4: container.contains("mp4"), isMKV: container.contains("matroska"),
             isFromMakeMKV: program.contains("makemkv"), encoder: encoder(in: start, tag: v.tags?.first { $0.key.lowercased() == "encoder" }?.value ?? "", program: program))
         return FileReport(
-            url: url, duration: length, general: general, video: video, tags: Self.details(tags), chapters: chapters, audio: audio, subtitles: subtitles, dolby: dolby, width: width, height: height, picture: picture,
+            url: url, duration: length, general: general, video: video, tags: Self.details(container.contains("matroska") ? MKVDetails.translated(tags, flag: MediaInfo.resolutionFlag(width, height)) : tags), chapters: chapters, audio: audio, subtitles: subtitles, dolby: dolby, width: width, height: height, picture: picture,
             contentHash: hash)
     }
 

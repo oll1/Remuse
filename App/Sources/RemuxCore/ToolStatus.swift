@@ -32,7 +32,7 @@ public struct ToolStatus: Sendable, Equatable {
         return .init(name: "dovi_tool", state: .found(version: tool.version), path: tool.isIncluded ? "Included in Remuse" : tool.url.path)
     }
 
-    /// Only needed for checksums in MKVs
+    /// Only needed for checksums and details in MKVs
     public static func mkvToolNix() async -> ToolStatus {
         guard let tool = MKVTags.locate("mkvpropedit"), MKVTags.locate("mkvextract") != nil else { return .init(name: "MKVToolNix", state: .missing, path: "") }
         do {

@@ -67,13 +67,15 @@ public struct JobSettings: Sendable, Equatable {
     private var descriptionTags: [String] {
         let text = trimmed(description)
         if text.isEmpty { return [] }
+        return ["description=\(Self.short(text))", "synopsis=\(text)"]
+    }
+
+    static func short(_ text: String) -> String {
+        guard text.utf8.count > 255 else { return text }
         var short = text
-        if short.utf8.count > 255 {
-            while short.utf8.count > 252 { short.removeLast() }
-            if let space = short.lastIndex(of: " ") { short = String(short[..<space]) }
-            short += "…"
-        }
-        return ["description=\(short)", "synopsis=\(text)"]
+        while short.utf8.count > 252 { short.removeLast() }
+        if let space = short.lastIndex(of: " ") { short = String(short[..<space]) }
+        return short + "…"
     }
 
     // MARK: Suggestions from the file name

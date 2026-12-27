@@ -51,7 +51,7 @@ public enum Library {
                 async let reading = FileReport.read(url)
                 // Nil for files without sound, which can't be converted
                 let info = try? await MediaInfo.read(url), isFinished = Metadata.isSupported(url)
-                if let info { file.use(isFinished ? Metadata.corrected(Metadata.settings(of: info), by: info) : .suggested(for: info)) }
+                if let info { file.use(Metadata.known(info).settings) }
                 file.canConvert = info.map { $0.videoProblem == nil } == true && url.pathExtension.lowercased() == "mkv"
                 var report = try await reading
                 if isFinished, let info { report.repairs = await FileReport.repairs(of: info) }

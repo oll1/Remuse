@@ -9,7 +9,7 @@ final class ToolsModel {
     /// Nil until the first check
     private(set) var ffmpeg: ToolStatus?
     private(set) var makeMKV = ToolStatus.makeMKV()
-    /// Optional, for checksums in MKVs
+    /// Optional, for checksums and details in MKVs
     private(set) var mkvToolNix: ToolStatus?
     private(set) var doviTool: ToolStatus?
     private(set) var isChecking = false

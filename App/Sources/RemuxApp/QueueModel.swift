@@ -75,7 +75,7 @@ final class QueueItem: Identifiable {
     /// Finished files are left alone, or they would have to be converted again
     var canBeFilled: Bool { if case .failed = state { true } else { state == .ready } }
 
-    private static let foundFields: [(WritableKeyPath<JobSettings, String>, KeyPath<TMDB.Details, String>)] = [
+    private static let foundFields: [(WritableKeyPath<JobSettings, String>, WritableKeyPath<TMDB.Details, String>)] = [
         (\.episodeTitle, \.episodeTitle), (\.description, \.description), (\.date, \.date), (\.genre, \.genre), (\.network, \.network),
     ]
 
@@ -89,13 +89,26 @@ final class QueueItem: Identifiable {
         found = details
         settings = new
     }
+    /// What the MKV says about itself. TMDB only adds what is missing.
+    @ObservationIgnored private(set) var inMKV: TMDB.Details?
+    func useDetailsInMKV() {
+        var details = TMDB.Details()
+        for (field, value) in Self.foundFields { details[keyPath: value] = settings[keyPath: field] }
+        inMKV = details
+        usesCover = info?.hasCover == true
+    }
+    /// The cover in the MKV goes into the MP4, instead of the poster from TMDB
+    private(set) var usesCover = false
+
     /// The details belong to something else now
     func dropFound() {
         lookUpMessage = nil
-        guard let found else { return }
         var new = settings
-        for (field, value) in Self.foundFields where settings[keyPath: field] == found[keyPath: value] { new[keyPath: field] = "" }
-        self.found = nil
+        for old in [found, inMKV].compactMap({ $0 }) {
+            for (field, value) in Self.foundFields where settings[keyPath: field] == old[keyPath: value] { new[keyPath: field] = "" }
+        }
+        (found, inMKV, usesCover) = (nil, nil, false)
+        guard new != settings else { return }
         settings = new
     }
 
@@ -118,7 +131,7 @@ final class QueueItem: Identifiable {
     /// The switch for all files
     var addsPoster = false
     /// A picture that is already in the file is kept
-    var needsPoster: Bool { addsPoster && found?.poster.isEmpty == false && !(onlyUpdates && info?.hasCover == true) }
+    var needsPoster: Bool { addsPoster && (usesCover || found?.poster.isEmpty == false) && !(onlyUpdates && info?.hasCover == true) }
     /// The switch for all files. New MP4s always get them.
     var addsChecksums = false
     var hasChecksums: Bool { info.map(ContentHash.isComplete) ?? false }
@@ -190,7 +203,12 @@ final class QueueModel {
     @ObservationIgnored private var posters: [String: Task<Poster, Error>] = [:]
     /// Episodes of a series load it only once
     private func poster(for item: QueueItem) async throws -> Poster? {
-        guard item.needsPoster, let path = item.found?.poster else { return nil }
+        guard item.needsPoster else { return nil }
+        if item.usesCover, let cover = try? await Poster.inside(item.url) { return cover }
+        guard let path = item.found?.poster, !path.isEmpty else { return nil }
+        return try await poster(path)
+    }
+    private func poster(_ path: String) async throws -> Poster {
         let loading = posters[path] ?? Task { try await Poster.load(path) }
         posters[path] = loading
         do { return try await loading.value } catch { posters[path] = nil; throw error }
@@ -304,22 +322,22 @@ final class QueueModel {
     private func read(_ item: QueueItem) async {
         do {
             let info = try await MediaInfo.read(item.url)
-            let isFinished = Metadata.isSupported(item.url)
+            let isFinished = Metadata.isSupported(item.url), known = Metadata.known(info)
             item.stored = isFinished ? Metadata.settings(of: info) : nil
-            item.settings = item.stored.map { Metadata.corrected($0, by: info) } ?? .suggested(for: info)
+            item.settings = known.settings
             Preferences.applyDefaults(to: &item.settings)
-            let known = ripped.removeValue(forKey: Self.key(item.url))
-            if let known {
-                for field in [\JobSettings.title, \.year, \.quality, \.series, \.episodeTitle] { item.settings[keyPath: field] = known.settings[keyPath: field] }
-                (item.settings.kind, item.settings.season, item.settings.episode) = (known.settings.kind, known.settings.season, known.settings.episode)
-                item.settings.extraAudio = info.tracks(in: known.languages, besides: item.settings.audioTrack)
+            let rip = ripped.removeValue(forKey: Self.key(item.url))
+            if let rip {
+                for field in [\JobSettings.title, \.year, \.quality, \.series, \.episodeTitle] { item.settings[keyPath: field] = rip.settings[keyPath: field] }
+                (item.settings.kind, item.settings.season, item.settings.episode) = (rip.settings.kind, rip.settings.season, rip.settings.episode)
+                item.settings.extraAudio = info.tracks(in: rip.languages, besides: item.settings.audioTrack)
             }
             let series = item.settings.series.trimmingCharacters(in: .whitespaces).lowercased()
             // Without a name in the files, those of one folder belong together
             item.seriesKey = series.isEmpty ? item.url.deletingLastPathComponent().path : series
             item.automaticSeries = item.settings.series
-            if item.settings.kind == .tvShow, let chosen = chosenSeries[item.seriesKey] { use(chosen, for: item) }
-            if let id = known?.tmdbID { item.tmdbID = id }
+            if item.settings.kind == .tvShow, isFinished || !known.hasDetails, let chosen = chosenSeries[item.seriesKey] { use(chosen, for: item) }
+            if let id = rip?.tmdbID { item.tmdbID = id }
             item.checkedTracks = Set(info.subtitles.map(\.id).filter { item.store.load(track: $0) != nil })
             item.nameChanges = AudioNames.changes(for: info)
             item.chapters = await ChapterRepair.needed(for: item.url)
@@ -328,10 +346,11 @@ final class QueueModel {
             item.addsPoster = addsPoster
             item.addsChecksums = addsChecksums
             item.info = info
+            if !isFinished, known.hasDetails { item.useDetailsInMKV() }
             item.outputFolder = Preferences.outputFolder(for: item.settings.kind) ?? item.outputFolder
             item.state = .ready
             lookUp(item)
-            if known != nil {
+            if rip != nil {
                 item.convertsByItself = true
                 run()
             }
@@ -623,14 +642,39 @@ final class QueueModel {
         return task
     }
 
+    private func details(_ id: Int, _ s: JobSettings, key: String) async throws -> TMDB.Details {
+        if s.kind == .movie { return try await TMDB(key: key).movie(id) }
+        var details = try await seriesDetails(id, key: key)
+        let episode = try await episodeDetails(id, s, key: key)
+        (details.episodeTitle, details.description, details.date) = (episode.episodeTitle, episode.description, episode.date)
+        return details
+    }
+
+    /// Stores what TMDB knows in a ripped MKV, and the poster when it is turned on.
+    /// Without TMDB, the names chosen for the disc are stored. Returns what went wrong with the rest.
+    func addDetails(to file: URL, _ settings: JobSettings, tmdbID: Int?) async throws -> String? {
+        var s = settings, picture: Poster?, problem: String?
+        if let key = Preferences.tmdbKey, let tmdbID {
+            do {
+                let found = try await details(tmdbID, s, key: key)
+                (s.description, s.date, s.genre, s.network) = (found.description, found.date, found.genre, found.network)
+                if s.episodeTitle.isEmpty { s.episodeTitle = found.episodeTitle }
+                if addsPoster, !found.poster.isEmpty { picture = try await poster(found.poster) }
+            } catch { problem = error.localizedDescription }
+        }
+        try Task.checkCancellation()
+        try await MKVDetails.write(s, poster: picture, to: file)
+        return problem
+    }
+
     private func findDetails(_ item: QueueItem) async {
         guard let key = Preferences.tmdbKey, item.settings.problem == nil else { return }
         let s = item.settings
-        if item.onlyUpdates, item.tmdbID == nil {
+        if item.onlyUpdates || item.inMKV != nil, item.tmdbID == nil {
             // Nothing is missing, or it could be a private video that only has the same name as a movie
             // Episodes are always looked up, because their length shows whether the number is right
             let isComplete = ![s.description, s.date, s.genre].contains("") && (!addsPoster || item.info?.hasCover == true)
-            if s.kind == .movie, isComplete || s.year.isEmpty { return }
+            if s.kind == .movie, isComplete || (item.onlyUpdates && s.year.isEmpty) { return }
         }
         // Ignore the answer when something else was entered in the meantime
         func isCurrent() -> Bool {
@@ -647,13 +691,7 @@ final class QueueModel {
             guard isCurrent() else { return }
             guard let id else { item.fill(.init(), message: "Not found on TMDB. Choose it with the search next to the title."); return }
             item.tmdbID = id
-            var details: TMDB.Details
-            if s.kind == .movie { details = try await TMDB(key: key).movie(id) }
-            else {
-                details = try await seriesDetails(id, key: key)
-                let episode = try await episodeDetails(id, s, key: key)
-                (details.episodeTitle, details.description, details.date) = (episode.episodeTitle, episode.description, episode.date)
-            }
+            let details = try await details(id, s, key: key)
             if isCurrent(), item.tmdbID == id { item.fill(details) }
         } catch {
             if isCurrent() { item.fill(.init(), message: error.localizedDescription) }

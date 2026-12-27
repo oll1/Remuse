@@ -35,7 +35,7 @@ final class InfoModel {
     private(set) var files: [InfoFile] = []
     var onlyDifferences = false
     /// Reading whole files, one thing at a time
-    enum Work { case measuring, comparing, verifying, adding }
+    enum Work { case measuring, comparing, verifying, adding, copying }
     private(set) var work: Work?
     @ObservationIgnored private var working: Task<Void, Never>?
     /// What comparing all frames found
@@ -47,6 +47,20 @@ final class InfoModel {
     /// MKVs without checksums. MP4s get theirs when converting, or with an update in the queue.
     var toAdd: [InfoFile] { files.filter { $0.report != nil && $0.report?.hasChecksums == false && MKVTags.isSupported($0.url) } }
     var canAdd: Bool { work == nil && !isReading && !toAdd.isEmpty }
+    /// An MP4 with details, and the MKV that can get them
+    var toCopy: (from: InfoFile, to: InfoFile)? {
+        guard files.count == 2, let mp4 = files.first(where: { Metadata.isSupported($0.url) }), let mkv = files.first(where: { MKVTags.isSupported($0.url) }),
+            mp4.report?.hasDetails == true, mkv.report != nil else { return nil }
+        return (mp4, mkv)
+    }
+    var canCopy: Bool { work == nil && !isReading && toCopy != nil }
+    /// Probably not the same film or episode
+    var differsInLength: Bool {
+        guard let toCopy, let a = toCopy.from.report?.duration, let b = toCopy.to.report?.duration else { return false }
+        return abs(a - b) > max(5, b * 0.01)
+    }
+    /// The details were just copied
+    private(set) var isCopied = false
     enum Page { case details, picture }
     var page = Page.details
     let stills = StillModel()
@@ -96,7 +110,7 @@ final class InfoModel {
     }
 
     func close(_ file: InfoFile) {
-        if file.progress != nil || [.comparing, .verifying, .adding].contains(work) { stop() }
+        if file.progress != nil || [.comparing, .verifying, .adding, .copying].contains(work) { stop() }
         forget()
         file.task?.cancel()
         files.removeAll { $0.id == file.id }
@@ -209,7 +223,25 @@ final class InfoModel {
         }
     }
 
+    /// Title, description, cover and so on, as they are in the MP4
+    func copyDetails() {
+        guard canCopy, let (mp4, mkv) = toCopy else { return }
+        (work, checkError, isCopied) = (.copying, nil, false)
+        working = Task {
+            defer { work = nil }
+            do {
+                try await MKVDetails.copy(from: mp4.url, to: mkv.url)
+                guard files.contains(where: { $0.id == mkv.id }) else { return }
+                forget()
+                isCopied = true
+                mkv.isReading = true
+                mkv.read()
+            } catch { if !Task.isCancelled { checkError = error.localizedDescription } }
+        }
+    }
+
     private func forget() {
+        isCopied = false
         (check, checkError, verified) = ([], nil, [])
         for file in files { file.report?.currentHash = nil }
         stills.clear()

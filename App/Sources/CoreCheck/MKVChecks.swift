@@ -64,7 +64,7 @@ func checkMKVs(in folder: URL) async throws {
         try await checkMKVReader(url, "file with checksums")
     }
     // A second time with other values: replaced, not doubled
-    let two = [Metadata.Change(key: "REMUSE_HASH", value: "x"), .init(key: "REMUSE_ID", value: "y")]
+    let two = [(MKVDetails.Tag(level: 50, name: "REMUSE_HASH"), "x"), (MKVDetails.Tag(level: 50, name: "REMUSE_ID"), "y")]
     let once = try MKVTags.merged(Data(), two), again = String(decoding: try MKVTags.merged(once, two), as: UTF8.self)
     check("mkv: tags are not doubled", again.ranges(of: "REMUSE_HASH").count == 1 && again.ranges(of: "<Tag>").count == 1, again)
 

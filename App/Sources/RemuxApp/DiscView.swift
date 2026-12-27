@@ -132,6 +132,12 @@ struct DiscView: View {
                     Text(disc.converts ? "The MKVs are kept too." : "Only the MKVs are saved, with the original audio.")
                 }
                 let hasTool = model.tools.mkvToolNix?.works == true
+                Toggle(isOn: Binding { disc.addsDetails && hasTool } set: { disc.addsDetails = $0 }) {
+                    Text("Add details to the MKVs")
+                    Text(!hasTool ? "Needs MKVToolNix. Install it in Terminal with: brew install mkvtoolnix"
+                        : "Title, description, date and genre from TMDB" + (model.addsPoster ? ", and the poster." : ". Also the poster, if “Add the poster” is turned on in the Convert view."))
+                }
+                .disabled(!hasTool)
                 Toggle(isOn: Binding { disc.addsChecksums && hasTool } set: { disc.addsChecksums = $0 }) {
                     Text("Add checksums to the MKVs")
                     Text(hasTool ? "Later, they show whether picture or sound was damaged on the drive. Each file is read once more after ripping." : "Needs MKVToolNix. Install it in Terminal with: brew install mkvtoolnix")

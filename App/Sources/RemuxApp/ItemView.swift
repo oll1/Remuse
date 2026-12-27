@@ -268,7 +268,7 @@ struct ItemView: View {
     private var poster: some View {
         Toggle(isOn: Binding { model.addsPoster } set: { model.addsPoster = $0 }) {
             HStack(alignment: .top, spacing: 10) {
-                if model.addsPoster, !posterIsKept, let url = Poster.url(item.found?.poster ?? "", width: 185) {
+                if model.addsPoster, !posterIsKept, !item.usesCover, let url = Poster.url(item.found?.poster ?? "", width: 185) {
                     AsyncImage(url: url) { $0.resizable().scaledToFit() } placeholder: { Color.secondary.opacity(0.15) }
                         .frame(width: 60, height: 90).clipShape(RoundedRectangle(cornerRadius: 4)).accessibilityLabel("Poster")
                 }
@@ -284,6 +284,7 @@ struct ItemView: View {
         let normal = "The picture of the \(item.settings.kind == .movie ? "movie" : "series") from TMDB. Applies to all files."
         guard model.addsPoster else { return normal }
         if posterIsKept { return "This file already has a picture, which is kept. Applies to all files." }
+        if item.usesCover { return "The cover in the MKV is used. Applies to all files." }
         if Preferences.tmdbKey == nil { return "Needs a TMDB key, which can be entered in the settings." }
         if item.isLookingUp { return "Looking for the poster…" }
         return item.found?.poster.isEmpty == false ? normal : "No poster was found on TMDB for this file."

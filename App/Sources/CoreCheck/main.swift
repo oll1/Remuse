@@ -23,6 +23,14 @@ try fm.createDirectory(at: dir, withIntermediateDirectories: true)
 defer { try? fm.removeItem(at: dir) }
 func file(_ name: String) -> URL { dir.appendingPathComponent(name) }
 
+// Only one part, while working on it: swift run CoreCheck details
+if CommandLine.arguments.contains("details") {
+    try await checkMKVDetails(in: file("details"))
+    print("\(failures) checks failed")
+    try? fm.removeItem(at: dir)
+    exit(failures == 0 ? 0 : 1)
+}
+
 // MARK: Suggestions from file names
 print("Suggestions")
 func info(_ name: String, title: String = "") throws -> MediaInfo {
@@ -636,6 +644,7 @@ print("dovi_tool")
 try await checkDoviTool(in: file("dovi"))
 print("Checksums in MKVs")
 try await checkMKVs(in: file("mkv"))
+try await checkMKVDetails(in: file("details"))
 try await checkMKVReader(source.url, "source of a conversion")
 
 // MARK: Installed programs

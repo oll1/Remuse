@@ -99,7 +99,7 @@ struct SettingsView: View {
             } header: {
                 Text("Programs used by Remuse")
             } footer: {
-                Text("MakeMKV is only needed for discs, MKVToolNix only to add checksums to MKVs. Install that one in Terminal with: brew install mkvtoolnix\ndovi_tool converts Dolby Vision. A newer version from Homebrew is used instead of the included one.").textSelection(.enabled).font(.caption).foregroundStyle(.secondary)
+                Text("MakeMKV is only needed for discs, MKVToolNix only to add checksums and details to MKVs. Install that one in Terminal with: brew install mkvtoolnix\ndovi_tool converts Dolby Vision. A newer version from Homebrew is used instead of the included one.").textSelection(.enabled).font(.caption).foregroundStyle(.secondary)
             }
         }
     }

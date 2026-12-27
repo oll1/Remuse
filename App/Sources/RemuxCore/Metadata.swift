@@ -41,10 +41,7 @@ public enum Metadata {
             if !tag("show").isEmpty { s.series = tag("show") }
             s.season = Int(tag("season_number")) ?? s.season
             s.episode = Int(tag("episode_sort")) ?? s.episode
-            // "Show - S01E02 - Episode Title" from older versions, or only the title of the episode
-            let start = "\(s.series) - \(s.episodeID)"
-            if title.hasPrefix(start + " - ") { s.episodeTitle = String(title.dropFirst(start.count + 3)) }
-            else if !title.isEmpty, title != start { s.episodeTitle = title }
+            s.episodeTitle = episodeTitle(title, of: s) ?? s.episodeTitle
         } else if !title.isEmpty {
             if let m = title.wholeMatch(of: #/(.+?) *\(((?:19|20)\d{2})\)/#) { (s.title, s.year) = (String(m.1), String(m.2)) }
             else { s.title = title }
@@ -52,6 +49,21 @@ public enum Metadata {
         s.description = tag("synopsis").isEmpty ? tag("description") : tag("synopsis")
         s.date = tag("date"); s.genre = tag("genre"); s.network = tag("network")
         return s
+    }
+
+    /// From "Show - S01E02 - Episode Title" of older versions, or only the title of the episode
+    static func episodeTitle(_ title: String, of s: JobSettings) -> String? {
+        let start = "\(s.series) - \(s.episodeID)"
+        if title.hasPrefix(start + " - ") { return String(title.dropFirst(start.count + 3)) }
+        return title.isEmpty || title == start ? nil : title
+    }
+
+    /// What is known about a file before asking TMDB: the details inside it, otherwise its name
+    public static func known(_ info: MediaInfo) -> (settings: JobSettings, hasDetails: Bool) {
+        if isSupported(info.url) { return (corrected(settings(of: info), by: info), true) }
+        let named = JobSettings.suggested(for: info)
+        guard let stored = MKVDetails.settings(of: info, named: named) else { return (named, false) }
+        return (corrected(stored, by: info), true)
     }
 
     /// The stored settings, but with the year from the file name when only the year differs.

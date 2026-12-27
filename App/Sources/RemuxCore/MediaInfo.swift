@@ -217,7 +217,8 @@ public struct MediaInfo: Sendable {
     }
 
     /// Apple's flag for the resolution: 0 = SD, 1 = 720p, 2 = 1080p, 3 = 4K.
-    var resolutionFlag: Int {
+    var resolutionFlag: Int { Self.resolutionFlag(width, height) }
+    static func resolutionFlag(_ width: Int, _ height: Int) -> Int {
         if width >= 3000 || height >= 2000 { return 3 }
         if width >= 1800 || height >= 1000 { return 2 }
         return width >= 1200 || height >= 700 ? 1 : 0
