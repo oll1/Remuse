@@ -41,7 +41,9 @@ if [ -n "$profile" ]; then
     fi
 fi
 
-app=build/Remuse.app
+# Put together in the work folder. Finder and the Dock would remember an app without an icon if they saw it half finished.
+final=build/Remuse.app
+app=$work/Remuse.app
 build() {  # Builds into a folder of its own and copies the programs to $work/<name>
     name=$1; shift
     for product in RemuxApp PgsToSrt; do swift build -c release --product $product "$@"; done
@@ -74,7 +76,6 @@ else
     build app
 fi
 
-rm -rf "$app" build/RemuxToMp4.app  # the second one is the name before December 25, 2026
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$work/app/RemuxApp" "$work/app/PgsToSrt" "$app/Contents/MacOS/"
 # Converts Dolby Vision. MIT license, so it may be included.
@@ -123,4 +124,10 @@ else
     codesign --force --sign - "$app"
 fi
 codesign --verify --deep --strict "$app"
-echo "Built: $PWD/$app"
+mkdir -p build
+rm -rf "$final" build/RemuxToMp4.app  # the second one is the name before December 25, 2026
+mv "$app" "$final"
+# Makes macOS read the icon again
+touch "$final"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$final" || true
+echo "Built: $PWD/$final"
