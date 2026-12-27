@@ -1067,15 +1067,18 @@ do {
             return p[0] > 200 && p[1] > 200 && p[2] > 200 ? "w" : p[0] > 200 && p[1] < 60 ? "r" : p[1] > 200 && p[0] < 60 ? "g" : "-"
         }
         func made(_ b: CGImage, border: Double? = nil, zoom: Double = 1, center: CGPoint = CGPoint(x: 0.5, y: 0.5)) throws -> CGImage {
-            try StillExport([(plain(960, 540, 1, 0), "A.mkv"), (b, "B.mp4")], border: border, zoom: zoom, center: center).image()
+            try StillExport([(plain(960, 540, 1, 0), "A.mkv", 1), (b, "B.mp4", 2)], border: border, zoom: zoom, center: center).image()
         }
         let small = plain(480, 270, 0, 1), side = try made(small), split = try made(small, border: 0.75), near = try made(small, zoom: 2, center: CGPoint(x: 1, y: 1))
-        check("saved picture: side by side in the bigger size", side.width == 1922 && side.height == 570 && color(side, 100, 100) == "w" && color(side, 900, 500) == "r" && color(side, 1000, 100) == "w" && color(side, 1900, 500) == "g", "\(side.width)x\(side.height)")
-        check("saved picture: split", split.width == 960 && split.height == 570 && color(split, 600, 500) == "r" && color(split, 900, 500) == "g" && color(split, 720, 300) == "w", "\(split.width)x\(split.height)")
+        check("saved picture: side by side in the bigger size", side.width == 1922 && side.height == 600 && color(side, 100, 100) == "w" && color(side, 900, 500) == "r" && color(side, 1000, 100) == "w" && color(side, 1900, 500) == "g", "\(side.width)x\(side.height)")
+        check("saved picture: split", split.width == 960 && split.height == 600 && color(split, 600, 500) == "r" && color(split, 900, 500) == "g" && color(split, 720, 300) == "w", "\(split.width)x\(split.height)")
         check("saved picture: enlarged without black edges", color(near, 5, 35) == "r" && color(near, 955, 565) == "r" && color(near, 1000, 100) == "g")
-        func hasText(_ image: CGImage, _ x: Range<Int>) -> Bool { x.contains { x in (0..<30).contains { color(image, x, $0) == "w" } } }
+        func hasText(_ image: CGImage, _ x: Range<Int>, _ y: Range<Int> = 0..<30) -> Bool { x.contains { x in y.contains { color(image, x, $0) == "w" } } }
         check("saved picture: names", hasText(side, 0..<100) && !hasText(side, 300..<960) && hasText(side, 962..<1062) && hasText(split, 0..<100) && !hasText(split, 200..<800) && hasText(split, 860..<960))
-        let long = try StillExport([(small, String(repeating: "Long name ", count: 30))], border: nil, zoom: 1, center: .zero)
+        let below = 570..<600
+        check("saved picture: times below", hasText(side, 0..<100, below) && !hasText(side, 300..<960, below) && hasText(side, 962..<1062, below) && hasText(split, 0..<100, below) && !hasText(split, 200..<800, below) && hasText(split, 860..<960, below))
+        check("saved picture: time as text", StillExport.text(3723.5) == "1:02:03.500" && StillExport.text(1153.0416) == "19:13.042" && StillExport.text(59.9999) == "1:00.000" && StillExport.text(-1).hasSuffix("0:00.000"), "\(StillExport.text(3723.5)) \(StillExport.text(59.9999))")
+        let long = StillExport([(small, String(repeating: "Long name ", count: 30), 3)], border: nil, zoom: 1, center: .zero)
         let longImage = try long.image()
         check("saved picture: long name stays inside", hasText(longImage, 0..<60) && !hasText(longImage, 471..<480))
         check("saved picture: PNG", try long.png().starts(with: [0x89, 0x50, 0x4E, 0x47]))

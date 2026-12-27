@@ -50,7 +50,7 @@ final class StillModel {
             let edge = 0.5 / zoom, place = center.x + (border - 0.5) * viewSize.width / shown
             line = 0.5 + (place - min(1 - edge, max(edge, center.x))) * zoom
         }
-        return StillExport(Array(zip(images, names)).map { (image: $0.0, name: $0.1) }, border: layout == .split ? line : nil, zoom: zoom, center: CGPoint(x: center.x, y: center.y))
+        return StillExport(zip(images, names).enumerated().map { (image: $1.0, name: $1.1, time: (time ?? 0) + ($0 == 1 ? shift : 0)) }, border: layout == .split ? line : nil, zoom: zoom, center: CGPoint(x: center.x, y: center.y))
     }
 
     func save(_ urls: [URL]) {
@@ -215,7 +215,7 @@ struct StillView: View {
                     Label(isSame ? "Identical frame" : "Different frame", systemImage: isSame ? "checkmark.circle.fill" : "notequal.circle.fill").foregroundStyle(isSame ? .green : .orange)
                 }
                 Button("Save Picture…") { stills.save(info.files.map(\.url)) }.disabled(!stills.canSave)
-                    .help("Save this view as a PNG in full size, with the names of the files above it")
+                    .help("Save this view as a PNG in full size, with the names of the files above and the times below it")
             }
             if files.contains(where: \.needsDolbyColors) {
                 note("Dolby Vision profile 5 is shown with wrong colors here, because it has no normal picture.")
