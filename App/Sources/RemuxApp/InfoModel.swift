@@ -164,23 +164,30 @@ final class InfoModel {
         guard work == nil else { return }
         let files = files.filter { $0.report?.contentHash != nil }
         (work, verified, checkError) = (.verifying, [], nil)
+        for file in files { file.report?.currentHash = nil }
         working = Task {
             defer { work = nil }
-            var found: [FrameCheck.Line] = []
+            var found: [FrameCheck.Line] = [], current: [(InfoFile, ContentHash)] = []
             for file in files where !Task.isCancelled {
                 file.progress = 0
                 defer { file.progress = nil }
+                guard let stored = file.report?.contentHash else { continue }
                 do {
-                    let lines = try await file.report?.contentHash?.check(file.url) { value in Task { @MainActor in if file.progress != nil { file.progress = value } } } ?? []
+                    let now = try await stored.current(file.url) { value in Task { @MainActor in if file.progress != nil { file.progress = value } } }
+                    let lines = stored.lines(now)
+                    current.append((file, now))
                     found += self.files.count > 1 ? lines.map { .init(text: "\(file === self.files.first ? "Left" : "Right") file: \($0.text)", isSame: $0.isSame) } : lines
                 } catch { if !Task.isCancelled { checkError = error.localizedDescription } }
             }
-            if !Task.isCancelled { verified = found }
+            guard !Task.isCancelled else { return }
+            verified = found
+            for (file, now) in current { file.report?.currentHash = now }
         }
     }
 
     private func forget() {
         (check, checkError, verified) = ([], nil, [])
+        for file in files { file.report?.currentHash = nil }
         stills.clear()
     }
 

@@ -54,6 +54,12 @@ func checkStoredHashes(_ output: URL, source: URL, in folder: URL) async throws 
     check("hash: shown next to the tracks", shown == [stored.video, stored.audio[0]], "\(shown)")
     let plain = try await FileReport.read(source), pair = FileReport.sections(plain, report).flatMap(\.lines).filter { $0.label.hasPrefix("Checksum") }
     check("hash: a file without them is not different", pair.count == 3 && !pair.contains(where: \.isDifferent), "\(pair)")
+    var checked = report
+    checked.currentHash = try await stored.current(mp4)
+    func notes(_ a: FileReport, _ b: FileReport?) -> [FrameCheck.Line?] { FileReport.sections(a, b).flatMap(\.lines).filter { $0.label == "Checksum (XXH3)" }.map { b == nil ? $0.leftNote : $0.rightNote } }
+    check("hash: result next to each checksum", notes(report, nil) == [nil, nil] && notes(checked, nil) == [stored.note(true), stored.note(true)] && notes(plain, checked) == notes(checked, nil), "\(notes(checked, nil))")
+    checked.currentHash = .init(video: stored.video, audio: [a])
+    check("hash: only the damaged track is marked", notes(checked, nil).map { $0?.isSame } == [true, false] && later.note(true).text == "Not changed since 2026-12-27")
     // First seen by the damage check, then edited
     let sums = DamageCheck(nil)
     check("hash: quick check does not use it", try await DamageCheck(nil).check(mp4, full: false) == .new)

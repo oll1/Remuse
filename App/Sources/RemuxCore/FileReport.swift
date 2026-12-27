@@ -4,6 +4,8 @@ import Foundation
 public struct FileReport: Sendable {
     public struct Row: Sendable, Equatable {
         public let label: String, value: String
+        /// The result of a check, shown next to the value
+        var note: FrameCheck.Line?
         init(_ label: String, _ value: String) { self.label = label; self.value = value }
     }
     struct Track: Sendable {
@@ -14,7 +16,7 @@ public struct FileReport: Sendable {
         let isDefault: Bool
         /// Seconds. The end is nil when the file doesn't say.
         let start: Double, end: Double?
-        let rows: [Row]
+        var rows: [Row]
     }
 
     public let url: URL
@@ -32,6 +34,8 @@ public struct FileReport: Sendable {
     public var measured: Measured?
     /// Checksums that Remuse stored when converting
     public let contentHash: ContentHash?
+    /// Those of the file as it is now. Only on request, because all of the file is read.
+    public var currentHash: ContentHash?
 
     /// What the score and the advice about Apple devices need
     struct Picture: Sendable {
@@ -367,11 +371,31 @@ public struct FileReport: Sendable {
         return rows
     }
 
+    /// The checksum row with the result of the check, once there is one
+    private func checked(_ rows: [Row], _ hash: (ContentHash) -> String?) -> [Row] {
+        guard let contentHash, let currentHash else { return rows }
+        return rows.map { row in
+            guard row.label.hasPrefix("Checksum (") else { return row }
+            var row = row
+            row.note = contentHash.note(row.value == hash(currentHash))
+            return row
+        }
+    }
+    private var checkedAudio: [Track] {
+        audio.enumerated().map { i, track in
+            var track = track
+            track.rows = checked(track.rows) { $0.audio.indices.contains(i) ? $0.audio[i] : nil }
+            return track
+        }
+    }
+
     // MARK: Side by side
 
     public struct Line: Sendable, Equatable, Identifiable {
         public let label: String, left: String?, right: String?
         public let isDifferent: Bool
+        /// Results of a check
+        public var leftNote: FrameCheck.Line?, rightNote: FrameCheck.Line?
         public var id: String { label }
     }
     public struct Section: Sendable, Equatable, Identifiable {
@@ -393,17 +417,17 @@ public struct FileReport: Sendable {
         func section(_ title: String, _ a: [Row]?, _ b: [Row]?, isMissing: Bool = false) -> Section? {
             let a = a ?? [], b = b ?? []
             guard !a.isEmpty || !b.isEmpty else { return nil }
-            func value(_ rows: [Row], _ label: String) -> String? { rows.first { $0.label == label }?.value }
+            func row(_ rows: [Row], _ label: String) -> Row? { rows.first { $0.label == label } }
             // Rows that only one file has stay where they belong
             var labels = a.map(\.label), place = 0
             for row in b {
                 if let at = labels.firstIndex(of: row.label) { place = at + 1 } else { labels.insert(row.label, at: place); place += 1 }
             }
             return Section(title: title, lines: labels.map { label in
-                let l = value(a, label), r = value(b, label)
+                let first = row(a, label), second = row(b, label), l = first?.value, r = second?.value
                 // A file without checksums says nothing about its content
                 let isUnknown = label.hasPrefix("Checksum") && (l == nil || r == nil)
-                return Line(label: label, left: l, right: r, isDifferent: isPair && l != r && !isUnknown && (!isMissing || label == "Track"))
+                return Line(label: label, left: l, right: r, isDifferent: isPair && l != r && !isUnknown && (!isMissing || label == "Track"), leftNote: first?.note, rightNote: second?.note)
             }, isMissing: isMissing)
         }
         func tracks(_ title: String, _ a: [Track], _ b: [Track], _ rules: [(Track, Track) -> Bool]) -> [Section] {
@@ -416,9 +440,9 @@ public struct FileReport: Sendable {
         let isDisc = isDiscVideo(left, right)
         var all = [
             withScore ? section("Quality", left?.scoreRows(isDisc), right?.scoreRows(isDisc)) : nil, section("General", left?.general, right?.general),
-            section("Video", left?.videoRows(isDisc), right?.videoRows(isDisc)), section("Dolby Vision", left?.dolbyRows, right?.dolbyRows),
+            section("Video", left.map { $0.checked($0.videoRows(isDisc), \.video) }, right.map { $0.checked($0.videoRows(isDisc), \.video) }), section("Dolby Vision", left?.dolbyRows, right?.dolbyRows),
         ].compactMap { $0 }
-        all += tracks("Audio", left?.audio ?? [], right?.audio ?? [], [
+        all += tracks("Audio", left?.checkedAudio ?? [], right?.checkedAudio ?? [], [
             { $0.language == $1.language && $0.format == $1.format && $0.channels == $1.channels && $0.isSigns == $1.isSigns }, { $0.language == $1.language && $0.isSigns == $1.isSigns },
         ])
         // Full subtitles next to signs would look like a change of the text

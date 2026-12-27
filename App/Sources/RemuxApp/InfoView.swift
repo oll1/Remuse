@@ -181,14 +181,28 @@ struct InfoView: View {
                 if isMarked { Image(systemName: "notequal").font(.caption.bold()).foregroundStyle(.orange).accessibilityLabel("Different") }
             }
         } left: {
-            value(line.left)
+            value(line.left, line.leftNote)
         } right: {
-            if info.files.count > 1 { value(line.right) }
+            if info.files.count > 1 { value(line.right, line.rightNote) }
         }
+        .environment(\.hasRightColumn, info.files.count > 1 || line.leftNote == nil)
         .padding(.vertical, 5)
         .background(isMarked ? Color.orange.opacity(0.1) : .clear)
     }
 
+    /// With the result of a check next to it, or below it when there is no room
+    @ViewBuilder private func value(_ text: String?, _ note: FrameCheck.Line?) -> some View {
+        if let note {
+            let result = HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Image(systemName: note.isSame ? "checkmark.circle.fill" : "exclamationmark.triangle.fill").foregroundStyle(note.isSame ? .green : .orange).accessibilityHidden(true)
+                Text(note.text).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) { value(text); result }
+                VStack(alignment: .leading, spacing: 3) { value(text); result }
+            }
+        } else { value(text) }
+    }
     private func value(_ text: String?) -> some View {
         Text(text ?? "–").foregroundStyle(text == nil ? .tertiary : .primary).monospacedDigit().textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
     }
@@ -199,12 +213,22 @@ struct Columns<Label: View, Left: View, Right: View>: View {
     @ViewBuilder let label: Label
     @ViewBuilder let left: Left
     @ViewBuilder let right: Right
+    /// Without it, the left side gets the room
+    @Environment(\.hasRightColumn) private var hasRight
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 16) {
             HStack { label }.frame(width: 190, alignment: .leading)
             HStack { left }.frame(maxWidth: .infinity, alignment: .leading)
-            HStack { right }.frame(maxWidth: .infinity, alignment: .leading)
+            if hasRight { HStack { right }.frame(maxWidth: .infinity, alignment: .leading) }
         }
+    }
+}
+
+private struct HasRightColumn: EnvironmentKey { static let defaultValue = true }
+extension EnvironmentValues {
+    var hasRightColumn: Bool {
+        get { self[HasRightColumn.self] }
+        set { self[HasRightColumn.self] = newValue }
     }
 }

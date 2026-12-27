@@ -79,18 +79,24 @@ public struct ContentHash: Sendable, Equatable {
 
     // MARK: Checking
 
-    /// Reads the whole file. Only fails when it can't be read.
-    public func check(_ url: URL, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> [FrameCheck.Line] {
+    /// The checksums of the file as it is now. Reads all of it, and only fails when it can't be read.
+    public func current(_ url: URL, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> ContentHash {
         let size = Double(max(1, CopyCheck.Stamp(url)?.size ?? 1)), kind = kind
         let reading = Task.detached { try Self.read(url, kind) { progress(min(1, Double($0) / size)) }.hash }
         let now = try await withTaskCancellationHandler { try await reading.value } onCancel: { reading.cancel() }
         try Task.checkCancellation()
-        return lines(now)
+        return now
     }
+    func check(_ url: URL) async throws -> [FrameCheck.Line] { lines(try await current(url)) }
 
     func isSame(_ now: ContentHash) -> Bool { video == now.video && audio == now.audio }
 
-    func lines(_ now: ContentHash) -> [FrameCheck.Line] {
+    /// What to show next to a checksum
+    func note(_ isSame: Bool) -> FrameCheck.Line {
+        .init(text: isSame ? "Not changed since \(added ?? "the conversion")" : "Damaged, or changed by another program", isSame: isSame)
+    }
+
+    public func lines(_ now: ContentHash) -> [FrameCheck.Line] {
         let since = added.map { "\($0), when its checksum was added" } ?? "the conversion"
         func line(_ what: String, _ isSame: Bool) -> FrameCheck.Line {
             .init(text: isSame ? "\(what) is unchanged since \(since)." : "\(what) is damaged, or was changed by another program.", isSame: isSame)
