@@ -13,7 +13,7 @@ public enum Metadata {
             [
                 "title": "Title", "media_type": "Type", "show": "Series", "season_number": "Season", "episode_sort": "Episode",
                 "episode_id": "Episode number", "description": "Description", "synopsis": "Long description", "date": "Date", "genre": "Genre",
-                "network": "Network", "hd_video": "HD/4K flag", ContentHash.tag: "Checksums", ContentHash.idTag: "Unique ID",
+                "network": "Network", "hd_video": "HD/4K flag", ContentHash.tag: "Checksums", ContentHash.idTag: "Unique ID", ContentHash.sourceTag: "ID of the original",
             ][key] ?? key
         }
         public var text: String {
@@ -149,7 +149,7 @@ public enum Metadata {
         let unsupported = RemuxError("The structure of this MP4 is not supported.")
         var drop: [[UInt8]] = [], added = Data(), own: [String] = []
         for c in changes {
-            if [ContentHash.tag, ContentHash.idTag].contains(c.key) {
+            if ContentHash.tags.contains(c.key) {
                 // Not one of Apple's, so it is stored with its name
                 own.append(c.key)
                 if !c.value.isEmpty {

@@ -35,7 +35,7 @@ final class InfoModel {
     private(set) var files: [InfoFile] = []
     var onlyDifferences = false
     /// Reading whole files, one thing at a time
-    enum Work { case measuring, comparing, verifying }
+    enum Work { case measuring, comparing, verifying, adding }
     private(set) var work: Work?
     @ObservationIgnored private var working: Task<Void, Never>?
     /// What comparing all frames found
@@ -43,7 +43,10 @@ final class InfoModel {
     private(set) var checkError: String?
     /// Whether picture and sound still fit the checksums in the file
     private(set) var verified: [FrameCheck.Line] = []
-    var canVerify: Bool { verified.isEmpty && files.contains { $0.report?.contentHash != nil } }
+    var canVerify: Bool { work == nil && !isReading && files.contains { $0.report?.contentHash != nil } }
+    /// MKVs without checksums. MP4s get theirs when converting, or with an update in the queue.
+    var toAdd: [InfoFile] { files.filter { $0.report != nil && $0.report?.hasChecksums == false && MKVTags.isSupported($0.url) } }
+    var canAdd: Bool { work == nil && !isReading && !toAdd.isEmpty }
     enum Page { case details, picture }
     var page = Page.details
     let stills = StillModel()
@@ -93,7 +96,7 @@ final class InfoModel {
     }
 
     func close(_ file: InfoFile) {
-        if file.progress != nil || work == .comparing || work == .verifying { stop() }
+        if file.progress != nil || [.comparing, .verifying, .adding].contains(work) { stop() }
         forget()
         file.task?.cancel()
         files.removeAll { $0.id == file.id }
@@ -182,6 +185,27 @@ final class InfoModel {
             guard !Task.isCancelled else { return }
             verified = found
             for (file, now) in current { file.report?.currentHash = now }
+        }
+    }
+
+    /// Stores checksums in the MKVs, which changes only their tags
+    func addChecksums() {
+        guard canAdd else { return }
+        let files = toAdd
+        (work, checkError) = (.adding, nil)
+        working = Task {
+            defer { work = nil }
+            for file in files where !Task.isCancelled {
+                file.progress = 0
+                defer { file.progress = nil }
+                do {
+                    try await MKVTags.addChecksums(file.url) { value in Task { @MainActor in if file.progress != nil { file.progress = value } } }
+                    guard self.files.contains(where: { $0.id == file.id }) else { continue }
+                    forget()
+                    file.isReading = true
+                    file.read()
+                } catch { if !Task.isCancelled { checkError = error.localizedDescription } }
+            }
         }
     }
 

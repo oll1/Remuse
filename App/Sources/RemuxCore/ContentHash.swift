@@ -1,10 +1,11 @@
 import CryptoKit
 import Foundation
 
-/// Checksums of the video and audio data, stored in the MP4.
+/// Checksums of the video and audio data, stored in the MP4 or MKV.
 /// They stay right when tags, chapters or the name change, and are known on every Mac.
 public struct ContentHash: Sendable, Equatable {
-    static let tag = "REMUSE_HASH", idTag = "REMUSE_ID"
+    static let tag = "REMUSE_HASH", idTag = "REMUSE_ID", sourceTag = "REMUSE_SOURCE_ID"
+    static let tags = [tag, idTag, sourceTag]
     enum Kind: String, Sendable { case md5, xxh3 = "xxh3-128" }
     var kind = Kind.xxh3
     /// Such as "2026-12-27" when they were added to a finished MP4. Then it is not known whether it was still like the original.
@@ -63,6 +64,13 @@ public struct ContentHash: Sendable, Equatable {
         let id = text(in: tags, idTag)
         return id.isEmpty ? nil : id
     }
+    /// Of the file that this one was made from
+    static func sourceID(_ tags: [String: String]) -> String? {
+        let id = text(in: tags, sourceTag)
+        return id.isEmpty ? nil : id
+    }
+    /// The ID to remember in an MP4 that is made from this file. Nil when it has none, or its checksums are damaged.
+    static func reliableID(_ tags: [String: String]) -> String? { ContentHash(tags: tags).flatMap { $0.isBroken ? nil : storedID(tags) } }
     init?(tags: [String: String]) {
         self.init(Self.text(in: tags))
         // Until December 27, 2026, the audio tracks were not sorted for the ID
@@ -83,16 +91,17 @@ public struct ContentHash: Sendable, Equatable {
     }
 
     /// Room for the tag in the index, see `TrackNames.placeholder`
-    static func room(audio: Int) -> Int { 360 + 60 * audio }
+    static func room(audio: Int) -> Int { 520 + 60 * audio }
 
     /// Puts the tags into the free room of a new MP4, so that the index can stay at the start
-    func write(to mp4: URL) throws {
-        try TrackNames.edit(mp4) { try Metadata.apply(changes, to: $0) }
+    /// `source`: the ID of the file it was made from
+    func write(to mp4: URL, source: String? = nil) throws {
+        try TrackNames.edit(mp4) { try Metadata.apply(changes + (source.map { [.init(key: Self.sourceTag, value: $0)] } ?? []), to: $0) }
     }
 
     /// What the file says about itself. Nil for files without it, also those of other programs.
     public static func stored(in url: URL) async -> ContentHash? {
-        guard Metadata.isSupported(url), let tool = try? Tools.locate("ffprobe") else { return nil }
+        guard Metadata.isSupported(url) || MKVTags.isSupported(url), let tool = try? Tools.locate("ffprobe") else { return nil }
         guard let text = try? await ProcessRunner.output(tool, ["-v", "error", "-show_entries", "format_tags=\(tag),\(idTag)", "-of", "default=nw=1", url.path]) else { return nil }
         // Such as "TAG:REMUSE_ID=…"
         let tags = text.split(whereSeparator: \.isNewline).compactMap { line -> (String, String)? in
@@ -112,7 +121,14 @@ public struct ContentHash: Sendable, Equatable {
     }
 
     /// Reads the file once, for its tracks and for `whole`. `isComplete` is false when the file ends too early.
-    static func read(_ url: URL, _ kind: Kind = .xxh3, whole: [Checksum] = [], fromDrive: Bool = true, read: (Int64) -> Void = { _ in }) throws -> (hash: ContentHash, isComplete: Bool) {
+    static func read(_ url: URL, _ kind: Kind = .xxh3, whole: [Checksum] = [], fromDrive: Bool = true, read: @escaping (Int64) -> Void = { _ in }) throws -> (hash: ContentHash, isComplete: Bool) {
+        if MKVTags.isSupported(url) {
+            let (video, audio, isComplete) = try MKVReader.read(url, whole: whole, fromDrive: fromDrive, sum: { kind == .md5 ? OldChecksum<Insecure.MD5>() as Checksum : XXH3() }, read: read)
+            func hex(_ t: MKVReader.Track) -> String { t.sum.value().map { String(format: "%02x", $0) }.joined() }
+            var hash = ContentHash(kind: kind, video: hex(video), audio: audio.map(hex))
+            hash.kinds = ([video] + audio).map { "\($0.format)/\($0.bytes)" }
+            return (hash, isComplete)
+        }
         let tracks = try {
             let file = try FileHandle(forReadingFrom: url)
             defer { try? file.close() }
@@ -131,7 +147,7 @@ public struct ContentHash: Sendable, Equatable {
         let reading = Task.detached { try read(url, fromDrive: fromDrive) { progress(min(1, Double($0) / size)) } }
         var (hash, isComplete) = try await withTaskCancellationHandler { try await reading.value } onCancel: { reading.cancel() }
         try Task.checkCancellation()
-        guard isComplete else { throw RemuxError("The end of the file is missing.") }
+        guard isComplete else { throw RemuxError("The end of the file is missing, or its structure is damaged.") }
         hash.added = added.map { $0.formatted(.verbatim("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits)", timeZone: .current, calendar: .init(identifier: .gregorian))) }
         return hash
     }
@@ -160,7 +176,7 @@ public struct ContentHash: Sendable, Equatable {
                 if let at = free.firstIndex(where: { fits(i, $0) }) { result[i] = free.remove(at: at) }
             }
         }
-        let isKnown = kinds.count == audio.count + 1 && now.count == count
+        let isKnown = kinds.count == audio.count + 1 && now.count == count && now.contains { !$0.isEmpty }
         if let hashes { pair { hashes[$0] == audio[$1] } }
         if isKnown { pair { now[$0] == kinds[$1 + 1] } }
         // Something is wrong with what is left, or there is nothing else to go by

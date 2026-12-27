@@ -57,6 +57,7 @@ struct InfoView: View {
                     }
                     .pickerStyle(.segmented)
                     .help("Show the details or a frame of the video")
+                    checksums
                     Button("Copy Report", systemImage: "doc.on.doc") { info.copyText() }.help("Copy everything as text").disabled(info.isReading)
                 }
                 if info.files.count > 1, info.page == .details {
@@ -67,6 +68,22 @@ struct InfoView: View {
                 Button("Open Files", systemImage: "plus") { info.choose() }.help("Open one file, or two to compare them")
             }
         }
+    }
+
+    @ViewBuilder private var checksums: some View {
+        // The queue may be reading it
+        let isInUse = info.toAdd.contains { file in model.items.contains { $0.url == file.url && $0.state == .running } }, hasTool = model.tools.mkvToolNix?.works == true
+        Button("Add Checksums", systemImage: "number") { info.addChecksums() }
+            .help(!hasTool ? "Add Checksums: needs MKVToolNix, which can be installed in Terminal with “brew install mkvtoolnix”"
+                : isInUse ? "Add Checksums: not while the file is converted"
+                : info.toAdd.isEmpty ? "Add Checksums: for MKVs that have none. MP4s get them when they are converted or updated."
+                : "Add Checksums: reads the whole MKV and stores checksums of picture and sound in its tags. Takes minutes for big files.")
+            .disabled(!info.canAdd || !hasTool || isInUse)
+        let isFine = !info.verified.isEmpty && info.verified.allSatisfy(\.isSame), isDamaged = !info.verified.isEmpty && !isFine
+        Button("Check for Damage", systemImage: isFine ? "checkmark.shield.fill" : isDamaged ? "exclamationmark.shield.fill" : "checkmark.shield") { info.verify() }
+            .help(isFine ? "Checked: nothing has changed. Click to check again." : "Check for Damage: compares picture and sound with the checksums in the file. Takes minutes for big files.")
+            .foregroundStyle(isFine ? AnyShapeStyle(.green) : isDamaged ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary))
+            .disabled(!info.canVerify)
     }
 
     private var header: some View {
@@ -94,16 +111,15 @@ struct InfoView: View {
             if info.work != nil {
                 HStack {
                     ProgressView().controlSize(.small)
-                    Text(info.work == .comparing ? "Comparing picture and sound…" : "Reading the whole file…").foregroundStyle(.secondary)
+                    Text(info.work == .comparing ? "Comparing picture and sound…" : info.work == .adding ? "Reading the whole file for its checksums…" : "Reading the whole file…").foregroundStyle(.secondary)
                     Button("Stop") { info.stop() }
                 }
                 .font(.callout)
-            } else if info.canCompare || info.canVerify || !info.toMeasure.isEmpty {
+            } else if info.canCompare || !info.toMeasure.isEmpty {
                 HStack {
                     if info.canCompare {
                         Button("Compare Every Frame") { info.compare() }.help("Checks whether picture and sound are bit-identical")
                     }
-                    if info.canVerify { Button("Check for Damage") { info.verify() }.help("Compares picture and sound with the checksums that Remuse stored in the file") }
                     if !info.toMeasure.isEmpty { Button("Measure Dolby Vision Layers") { info.measure() }.help("Shows the size of the second layer") }
                     Text("Reads everything, which can take minutes.").foregroundStyle(.secondary)
                 }

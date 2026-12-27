@@ -210,7 +210,7 @@ private func checkUnusedSpace(_ output: URL, in folder: URL) async throws {
     func types(_ url: URL) throws -> [String] { let d = try Data(contentsOf: url); return MP4Index.boxes(d, 0..<d.count).map(\.type) }
     let index = Int64(try MP4Index.read(FileHandle(forReadingFrom: mp4)).0.count), hash = await ContentHash.stored(in: mp4)
     var sizes = [size(mp4)]
-    for n in 1...6 {
+    for n in 1...9 {
         let info = try await Metadata.update(mp4, [.init(key: "genre", value: "Genre \(n)"), .init(key: "description", value: String(repeating: "Text ", count: n * 20))])
         guard info.tags["genre"] == "Genre \(n)" else { throw RemuxError("Update \(n) failed") }
         sizes.append(size(mp4))

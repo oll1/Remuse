@@ -41,27 +41,22 @@ enum DolbyVisionMP4 {
 
     /// What dovi_tool says about one second of a video
     static func summary(of url: URL, at seconds: Double) async throws -> String {
-        let tool = try tool(), fm = FileManager.default, work = fm.temporaryDirectory.appendingPathComponent("Remuse-\(UUID().uuidString)")
+        let fm = FileManager.default, work = fm.temporaryDirectory.appendingPathComponent("Remuse-\(UUID().uuidString)")
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: work) }
         let video = work.appendingPathComponent("piece.hevc"), data = work.appendingPathComponent("piece.bin")
         _ = try await ProcessRunner.output(
             Tools.locate("ffmpeg"),
             ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-ss", String(format: "%.3f", seconds), "-t", "1", "-i", url.path, "-map", "0:v:0", "-c", "copy", "-bsf:v", "hevc_mp4toannexb", "-f", "hevc", video.path])
-        _ = try await ProcessRunner.output(tool, ["extract-rpu", video.path, "-o", data.path])
-        return try await ProcessRunner.output(tool, ["info", "-s", data.path])
-    }
-
-    static func tool() throws -> URL {
-        let folder = (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])).deletingLastPathComponent()
-        let file = folder.appendingPathComponent("dovi_tool")
-        guard FileManager.default.isExecutableFile(atPath: file.path) else { throw RemuxError("dovi_tool is missing in this app.") }
-        return file
+        return try await DoviTool.shared.run { tool in
+            _ = try await ProcessRunner.output(tool, ["extract-rpu", video.path, "-o", data.path])
+            return try await ProcessRunner.output(tool, ["info", "-s", data.path])
+        } isRight: { $0.contains("Profile: ") }
     }
 
     /// Before converting, because it takes long
     static func checkTools() async throws {
-        _ = try tool()
+        _ = try await DoviTool.shared.choice()
         // Older versions don't have this filter
         let help = try? await ProcessRunner.output(Tools.locate("ffmpeg"), ["-hide_banner", "-h", "bsf=dovi_split"])
         guard help?.contains("bl_rpu") == true else {
@@ -70,12 +65,16 @@ enum DolbyVisionMP4 {
     }
 
     static func convert(_ mp4: URL, from original: URL, in work: URL) async throws {
-        let tool = try tool(), frames = try count(mp4)
+        let frames = try count(mp4)
         let old = work.appendingPathComponent("dolby7.bin"), new = work.appendingPathComponent("dolby8.bin"), mode = work.appendingPathComponent("mode.json")
         try Data(#"{"mode":2}"#.utf8).write(to: mode)
-        _ = try await ProcessRunner.output(tool, ["extract-rpu", original.path, "-l", "\(frames)", "-o", old.path])
-        _ = try await ProcessRunner.output(tool, ["editor", "-i", old.path, "-j", mode.path, "-o", new.path])
-        let replacing = Task.detached { try replace(in: mp4, split(Data(contentsOf: old)), with: split(Data(contentsOf: new))) }
+        let (before, after) = try await DoviTool.shared.run { tool in
+            for file in [old, new] { try? FileManager.default.removeItem(at: file) }
+            _ = try await ProcessRunner.output(tool, ["extract-rpu", original.path, "-l", "\(frames)", "-o", old.path])
+            _ = try await ProcessRunner.output(tool, ["editor", "-i", old.path, "-j", mode.path, "-o", new.path])
+            return (try split(Data(contentsOf: old)), try split(Data(contentsOf: new)))
+        } isRight: { $0.0.count == frames && $0.1.count == frames }
+        let replacing = Task.detached { try replace(in: mp4, before, with: after) }
         try await withTaskCancellationHandler { try await replacing.value } onCancel: { replacing.cancel() }
     }
 

@@ -632,6 +632,11 @@ try await part9()
 // MARK: Checksums inside the MP4
 print("Stored checksums")
 try await checkStoredHashes(output, source: source.url, in: file("hash"))
+print("dovi_tool")
+try await checkDoviTool(in: file("dovi"))
+print("Checksums in MKVs")
+try await checkMKVs(in: file("mkv"))
+try await checkMKVReader(source.url, "source of a conversion")
 
 // MARK: Installed programs
 print("Programs")

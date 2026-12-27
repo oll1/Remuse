@@ -165,7 +165,7 @@ public struct Converter: Sendable {
         if !quality.isDifferent {
             // Mostly still in the memory of this Mac
             let start = Date()
-            try await ContentHash.make(target, fromDrive: false) { [report] in report(.timed("Storing checksums", "", $0, since: start)) }.write(to: target)
+            try await ContentHash.make(target, fromDrive: false) { [report] in report(.timed("Storing checksums", "", $0, since: start)) }.write(to: target, source: ContentHash.reliableID(info.tags))
         }
         let size = Self.size(target)
         var checksum: Data?

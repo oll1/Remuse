@@ -33,6 +33,9 @@ final class DiscModel {
     private(set) var folder = Preferences.ripFolder(for: .tvShow)
     var converts = Preferences.convertsRips(of: .tvShow) { didSet { Preferences.setConvertsRips(converts, of: kind) } }
 
+    /// Stored in the MKV after ripping, for all discs
+    var addsChecksums = Preferences.addsChecksumsToRips { didSet { Preferences.addsChecksumsToRips = addsChecksums } }
+
     /// Ripped besides English, for all discs that have them
     var languages = Preferences.ripLanguages { didSet { Preferences.ripLanguages = languages } }
 
@@ -311,6 +314,8 @@ final class DiscModel {
                         let rip = try await MakeMKV().rip(title, of: disc, in: drive, to: target, languages: languages) { progress in
                             Task { @MainActor in if self.rips[title.id] == .running { self.progress = progress } }
                         }
+                        // Before converting, so that the MP4 can remember the ID of the MKV
+                        if addsChecksums, queue?.tools.mkvToolNix?.works == true, rip.isComplete { await addChecksums(rip.file, title.id) }
                         rips[title.id] = .done(rip)
                         // An incomplete file is not worth converting
                         if converts, rip.isComplete { queue?.addRipped(rip.file, settings, tmdbID: tmdbID, languages: languages) }
@@ -330,6 +335,17 @@ final class DiscModel {
                 if isOpen { start() } else { state = .none }
             }
         }
+    }
+
+    /// The file is fine without them, so a problem is only shown
+    private func addChecksums(_ file: URL, _ id: Int) async {
+        let start = Date()
+        progress = .init(step: "Adding checksums")
+        do {
+            try await MKVTags.addChecksums(file) { done in
+                Task { @MainActor in if self.rips[id] == .running { self.progress = .timed("Adding checksums", "", done, since: start) } }
+            }
+        } catch { if !Task.isCancelled { self.error = "\(file.lastPathComponent) was ripped, but without checksums: \(error.localizedDescription)" } }
     }
 
     func stop() { task?.cancel() }

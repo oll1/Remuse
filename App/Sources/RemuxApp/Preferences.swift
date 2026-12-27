@@ -72,6 +72,11 @@ enum Preferences {
         set { UserDefaults.standard.set(newValue.sorted(), forKey: "ripLanguages") }
     }
 
+    static var addsChecksumsToRips: Bool {
+        get { UserDefaults.standard.bool(forKey: "addsChecksumsToRips") }
+        set { UserDefaults.standard.set(newValue, forKey: "addsChecksumsToRips") }
+    }
+
     /// Series are converted after ripping, movies stay MKV with Atmos
     static func convertsRips(of kind: MediaKind) -> Bool {
         UserDefaults.standard.object(forKey: "convertRips.\(kind.rawValue)") as? Bool ?? (kind == .tvShow)

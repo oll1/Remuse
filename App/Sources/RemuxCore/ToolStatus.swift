@@ -26,6 +26,21 @@ public struct ToolStatus: Sendable, Equatable {
         return result!
     }
 
+    /// The included one, or a newer one from Homebrew
+    public static func doviTool() async -> ToolStatus {
+        guard let tool = try? await DoviTool.shared.choice() else { return .init(name: "dovi_tool", state: .missing, path: "") }
+        return .init(name: "dovi_tool", state: .found(version: tool.version), path: tool.isIncluded ? "Included in Remuse" : tool.url.path)
+    }
+
+    /// Only needed for checksums in MKVs
+    public static func mkvToolNix() async -> ToolStatus {
+        guard let tool = MKVTags.locate("mkvpropedit"), MKVTags.locate("mkvextract") != nil else { return .init(name: "MKVToolNix", state: .missing, path: "") }
+        do {
+            let text = try await ProcessRunner.output(tool, ["--version"], patience: 20)
+            return .init(name: "MKVToolNix", state: .found(version: text.firstMatch(of: #/ v(\d\S*)/#).map { String($0.1) } ?? "unknown version"), path: tool.path)
+        } catch { return .init(name: "MKVToolNix", state: .broken(error.localizedDescription), path: tool.path) }
+    }
+
     /// Only looks at the app. Starting the command line tool could access the drive.
     public static func makeMKV() -> ToolStatus { makeMKV(at: MakeMKV.locate()) }
 

@@ -9,6 +9,9 @@ final class ToolsModel {
     /// Nil until the first check
     private(set) var ffmpeg: ToolStatus?
     private(set) var makeMKV = ToolStatus.makeMKV()
+    /// Optional, for checksums in MKVs
+    private(set) var mkvToolNix: ToolStatus?
+    private(set) var doviTool: ToolStatus?
     private(set) var isChecking = false
     @ObservationIgnored var onRepaired: (ToolsModel) -> Void = { _ in }
 
@@ -19,6 +22,8 @@ final class ToolsModel {
             let before = (ffmpeg?.works, makeMKV.works)
             makeMKV = .makeMKV()
             ffmpeg = await .ffmpeg()
+            mkvToolNix = await .mkvToolNix()
+            doviTool = await .doviTool()
             isChecking = false
             if (before.0 == false && ffmpeg?.works == true) || (!before.1 && makeMKV.works) { onRepaired(self) }
         }

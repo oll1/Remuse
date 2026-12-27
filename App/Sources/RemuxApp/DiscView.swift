@@ -131,6 +131,12 @@ struct DiscView: View {
                     Text("Convert to MP4 after ripping")
                     Text(disc.converts ? "The MKVs are kept too." : "Only the MKVs are saved, with the original audio.")
                 }
+                let hasTool = model.tools.mkvToolNix?.works == true
+                Toggle(isOn: Binding { disc.addsChecksums && hasTool } set: { disc.addsChecksums = $0 }) {
+                    Text("Add checksums to the MKVs")
+                    Text(hasTool ? "Later, they show whether picture or sound was damaged on the drive. Each file is read once more after ripping." : "Needs MKVToolNix. Install it in Terminal with: brew install mkvtoolnix")
+                }
+                .disabled(!hasTool)
                 let folder = disc.folder.path(percentEncoded: false)
                 LabeledContent("Folder for the MKVs") {
                     HStack {

@@ -94,10 +94,12 @@ struct SettingsView: View {
             Section {
                 ToolRow(name: "ffmpeg", status: tools.ffmpeg)
                 ToolRow(name: "MakeMKV", status: tools.makeMKV)
+                ToolRow(name: "MKVToolNix", status: tools.mkvToolNix)
+                ToolRow(name: "dovi_tool", status: tools.doviTool)
             } header: {
                 Text("Programs used by Remuse")
             } footer: {
-                Text("MakeMKV is only needed for discs.").font(.caption).foregroundStyle(.secondary)
+                Text("MakeMKV is only needed for discs, MKVToolNix only to add checksums to MKVs. Install that one in Terminal with: brew install mkvtoolnix\ndovi_tool converts Dolby Vision. A newer version from Homebrew is used instead of the included one.").textSelection(.enabled).font(.caption).foregroundStyle(.secondary)
             }
         }
     }
