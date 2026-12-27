@@ -264,7 +264,11 @@ public struct FileReport: Sendable {
         /// Top, bottom, left and right. Empty when the samples differ.
         var bars: [Int]?
 
+        /// How many samples were read
+        let count: Int
+
         init(_ samples: [String]) {
+            count = samples.count
             let layers = samples.map(DolbyLayer.parse)
             layer = layers.contains(.fel) ? .fel : layers.contains(.mel) ? .mel : nil
             func values(_ name: String) -> [String] {
@@ -281,10 +285,10 @@ public struct FileReport: Sendable {
 
     /// Looks at one second in five places
     public func readDetails() async throws -> Details {
-        try await Details(withThrowingTaskGroup(of: String.self) { group in
-            for place in DolbyVisionMP4.places { group.addTask { try await DolbyVisionMP4.summary(of: url, at: duration * place) } }
-            return try await group.reduce(into: []) { $0.append($1) }
-        })
+        // Not with a task group, see `StillModel.show`
+        @Sendable func sample(_ n: Int) async throws -> String { try await DolbyVisionMP4.summary(of: url, at: duration * DolbyVisionMP4.places[n]) }
+        async let a = sample(0), b = sample(1), c = sample(2), d = sample(3), e = sample(4)
+        return try await Details([a, b, c, d, e])
     }
 
     public struct Measured: Sendable, Equatable {

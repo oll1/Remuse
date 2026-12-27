@@ -33,6 +33,10 @@ final class StillModel {
         (time, shift, pictures, error, isLoading, zoom) = (nil, 0, [], nil, false, 1)
     }
 
+    private nonisolated static func read(_ file: FileReport, at time: Double) async -> Result<Still, Error> {
+        do { return .success(try await Still.read(file, at: time)) } catch { return .failure(error) }
+    }
+
     func show(_ files: [FileReport], at new: Double, shift newShift: Double? = nil) {
         guard let first = files.first else { return }
         let time = min(max(0, new), max(0, first.duration - 0.5))
@@ -45,20 +49,21 @@ final class StillModel {
             // Wait until the slider stands still
             try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
-            var found: [Still?] = [nil, nil], problem: String?
-            await withTaskGroup(of: (Int, Result<Still, Error>).self) { group in
-                for (n, file) in files.prefix(2).enumerated() {
-                    group.addTask { do { return (n, .success(try await Still.read(file, at: times[n]))) } catch { return (n, .failure(error)) } }
-                }
-                for await (n, result) in group {
-                    switch result {
-                    case .success(let still): found[n] = still
-                    case .failure(let e): problem = e.localizedDescription
-                    }
+            // Not with a task group: in the optimized build, the second picture got lost there without an error
+            async let left = Self.read(first, at: times[0])
+            async let right = files.count > 1 ? Self.read(files[1], at: times[1]) : nil
+            let results = [await left, await right].compactMap { $0 }
+            var found: [Still?] = [], problem: String?
+            for result in results {
+                switch result {
+                case .success(let still): found.append(still)
+                case .failure(let error):
+                    found.append(nil)
+                    problem = error.localizedDescription
                 }
             }
             guard !Task.isCancelled else { return }
-            (pictures, error, isLoading) = (Array(found.prefix(files.count)), problem, false)
+            (pictures, error, isLoading) = (found, problem, false)
         }
     }
 }
@@ -111,7 +116,8 @@ struct StillView: View {
 
     private func picture(_ n: Int) -> some View {
         GeometryReader { g in
-            if let image = stills.pictures[n]?.image {
+            // SwiftUI can still draw the old views after a file was closed
+            if stills.pictures.indices.contains(n), let image = stills.pictures[n]?.image {
                 let scale = min(g.size.width / Double(image.width), g.size.height / Double(image.height)) * stills.zoom
                 let size = CGSize(width: Double(image.width) * scale, height: Double(image.height) * scale)
                 Image(decorative: image, scale: 1).resizable().interpolation(stills.zoom > 1 ? .none : .high)

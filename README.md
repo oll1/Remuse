@@ -53,7 +53,7 @@ Drop in MKV files or a folder (subfolders are included), check the title and tra
 - **Update finished MP4s:** adds missing details (description, date, genre and more), corrects wrong audio names and broken chapters, shortens the title of episodes to the episode title, and makes the names of the tracks visible in more players. Add the MP4s or a folder and press Start. Video, audio and subtitles are not changed, so it only takes a moment.
 - Files on other drives, such as a NAS or USB disk: the app measures the speed first. Below 500 MB/s, the original is copied to the Mac if its subtitles have to be read, and the MP4 is created and checked on the Mac, then copied. Faster drives are used directly.
 
-Checks for the conversion code: `cd App && swift run CoreCheck`
+Checks for the conversion code: `cd App && swift run CoreCheck`. Before a release, also run them on the optimized code, which can behave differently: `swift run -c release -Xswiftc -enable-testing CoreCheck`
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 
