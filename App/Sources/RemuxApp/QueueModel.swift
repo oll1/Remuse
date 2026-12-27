@@ -111,7 +111,7 @@ final class QueueItem: Identifiable {
         guard let info, let stored else { return [] }
         return Metadata.changes(for: info, settings: settings, base: stored)
     }
-    var hasUpdates: Bool { !nameChanges.isEmpty || needsTrackNames || chapters != nil || !tagChanges.isEmpty || needsPoster }
+    var hasUpdates: Bool { !nameChanges.isEmpty || needsTrackNames || chapters != nil || !tagChanges.isEmpty || needsPoster || needsChecksums }
     /// MP4s can be updated instead of converted
     var canUpdate: Bool { stored != nil }
     var onlyUpdates = false
@@ -119,6 +119,10 @@ final class QueueItem: Identifiable {
     var addsPoster = false
     /// A picture that is already in the file is kept
     var needsPoster: Bool { addsPoster && found?.poster.isEmpty == false && !(onlyUpdates && info?.hasCover == true) }
+    /// The switch for all files. New MP4s always get them.
+    var addsChecksums = false
+    var hasChecksums: Bool { info.map(ContentHash.isStored) ?? false }
+    var needsChecksums: Bool { onlyUpdates && addsChecksums && info != nil && !hasChecksums }
     /// Why the MP4 was made without the poster
     var posterError: String?
     /// Ripped to be converted, without pressing Start
@@ -170,6 +174,16 @@ final class QueueModel {
                 if case .updated = item.state, item.needsPoster { item.state = .ready }
                 // Complete MP4s were not looked up before
                 if addsPoster, item.info != nil, item.found == nil, item.canBeFilled { lookUp(item) }
+            }
+        }
+    }
+    /// Applies to all files
+    var addsChecksums = Preferences.addsChecksums {
+        didSet {
+            Preferences.addsChecksums = addsChecksums
+            for item in items {
+                item.addsChecksums = addsChecksums
+                if case .updated = item.state, item.needsChecksums { item.state = .ready }
             }
         }
     }
@@ -312,6 +326,7 @@ final class QueueModel {
             item.needsTrackNames = await Metadata.needsTrackNames(item.url)
             item.onlyUpdates = isFinished
             item.addsPoster = addsPoster
+            item.addsChecksums = addsChecksums
             item.info = info
             item.outputFolder = Preferences.outputFolder(for: item.settings.kind) ?? item.outputFolder
             item.state = .ready
@@ -785,8 +800,10 @@ final class QueueModel {
             item.state = .running
             item.progress = .init(step: "Updating")
             do {
-                let settings = item.settings
-                item.info = try await Metadata.update(item.url, item.tagChanges, poster: try await poster(for: item))
+                let settings = item.settings, start = Date()
+                item.info = try await Metadata.update(item.url, item.tagChanges, poster: try await poster(for: item), addsChecksums: item.needsChecksums) { done in
+                    Task { @MainActor in if item.state == .running { item.progress = .timed("Reading for checksums", "", done, since: start) } }
+                }
                 (item.stored, item.nameChanges, item.chapters, item.needsTrackNames) = (settings, [], nil, false)
                 item.state = .updated(item.url)
                 await findName(for: item)

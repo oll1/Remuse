@@ -5,7 +5,9 @@ let package = Package(
     name: "Remuse",
     platforms: [.macOS(.v14)],
     targets: [
-        .target(name: "RemuxCore"),
+        // xxHash by Yann Collet, only the header
+        .target(name: "CXXHash", exclude: ["LICENSE"]),
+        .target(name: "RemuxCore", dependencies: ["CXXHash"]),
         .executableTarget(name: "RemuxApp", dependencies: ["RemuxCore"]),
         // Reads image subtitles, as a program of its own inside the app
         .executableTarget(name: "PgsToSrt"),

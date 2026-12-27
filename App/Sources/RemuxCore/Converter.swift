@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 public struct ConversionProgress: Sendable, Equatable {
@@ -9,7 +8,7 @@ public struct ConversionProgress: Sendable, Equatable {
         self.step = step; self.detail = detail; self.fraction = min(1, max(0, fraction)); self.secondsLeft = secondsLeft
     }
 
-    static func timed(_ step: String, _ detail: String, _ fraction: Double, since start: Date) -> ConversionProgress {
+    public static func timed(_ step: String, _ detail: String, _ fraction: Double, since start: Date) -> ConversionProgress {
         let elapsed = Date().timeIntervalSince(start)
         let left = fraction > 0.01 && fraction < 1 && elapsed > 3 ? elapsed * (1 - fraction) / fraction : nil
         return .init(step: step, detail: detail, fraction: fraction, secondsLeft: left)
@@ -163,7 +162,11 @@ public struct Converter: Sendable {
         // Before copying, because reading everything back from a slow drive takes long
         let quality = try await compare(target, with: checksums, in: work)
         if quality.isDifferent, fm.fileExists(atPath: output.path) { throw RemuxError("\(quality.text) The existing MP4 was not replaced.") }
-        if !quality.isDifferent { try ContentHash.read(Self.contentHash(in: work)).write(to: target) }
+        if !quality.isDifferent {
+            // Mostly still in the memory of this Mac
+            let start = Date()
+            try await ContentHash.make(target, fromDrive: false) { [report] in report(.timed("Storing checksums", "", $0, since: start)) }.write(to: target)
+        }
         let size = Self.size(target)
         var checksum: Data?
         if plan.writesLocally { checksum = try await copy(target, to: partial, step: "Copying to destination", withChecksum: checksCopy) }
@@ -302,20 +305,17 @@ public struct Converter: Sendable {
         }
     }
 
-    private static func contentHash(in work: URL) -> URL { work.appendingPathComponent("content.txt") }
-
     private func compare(_ file: URL, with original: URL, in work: URL) async throws -> QualityCheck {
         let result = work.appendingPathComponent("copy.txt")
         // All stored sound counts. When it starts later than the picture, ffmpeg would leave out as much at the end.
         try await FFmpeg.run(
             ["-hide_banner", "-loglevel", "error", "-ignore_editlist", "1", "-i", file.path] + QualityCheck.arguments(
-                audio: Self.audioInMP4(info, settings).enumerated().map { .init(id: $0.offset, isMixedDown: false, isCopied: $0.element.isCopied) }, onlyPicture: keepsDolbyVision, output: result.path)
-                + ContentHash.arguments(output: Self.contentHash(in: work).path),
+                audio: Self.audioInMP4(info, settings).enumerated().map { .init(id: $0.offset, isMixedDown: false, isCopied: $0.element.isCopied) }, onlyPicture: keepsDolbyVision, output: result.path),
             step: "Comparing with the original", length: length, frames: length * info.frameRate, report: report)
         return QualityCheck(original: try QualityCheck.read(original), copy: try QualityCheck.read(result), info: info, settings: settings)
     }
 
-    /// Returns the SHA-256 checksum of what was read, if wanted
+    /// Returns the checksum of what was read, if wanted
     @discardableResult private func copy(_ source: URL, to target: URL, step: String, withChecksum: Bool = false) async throws -> Data? {
         let start = Date()
         let copying = Task.detached { [report] () throws -> Data? in
@@ -327,11 +327,11 @@ public struct Converter: Sendable {
             let total = Double(try input.seekToEnd())
             try input.seek(toOffset: 0)
             var done = 0.0, shown = Date.distantPast
-            let hash = Hash(), hashing = DispatchGroup()
+            let hash = XXH3(), hashing = DispatchGroup()
             while try autoreleasepool(invoking: {
                 guard let data = try input.read(upToCount: 8 << 20), !data.isEmpty else { return false }
                 // While writing, so it takes no extra time
-                if withChecksum { DispatchQueue.global(qos: .userInitiated).async(group: hashing) { hash.sha256.update(data: data) } }
+                if withChecksum { DispatchQueue.global(qos: .userInitiated).async(group: hashing) { hash.update(data: data) } }
                 defer { hashing.wait() }
                 try output.write(contentsOf: data)
                 done += Double(data.count)
@@ -350,13 +350,10 @@ public struct Converter: Sendable {
             let size = try FileManager.default.attributesOfItem(atPath: target.path)[.size] as? Int64
             guard done == total, size == Int64(total) else { throw RemuxError("The copy is incomplete.") }
             guard try Drive.looksSame(source, target) else { throw RemuxError("The copy differs from the file it was made from. Check the drive and the network.") }
-            return withChecksum ? Data(hash.sha256.finalize()) : nil
+            return withChecksum ? hash.value() : nil
         }
         return try await withTaskCancellationHandler { try await copying.value } onCancel: { copying.cancel() }
     }
-
-    /// Only used by one thread at a time
-    private final class Hash: @unchecked Sendable { var sha256 = SHA256() }
 
     private static func freeSpace(_ folder: URL) -> (bytes: Int64, volume: String) {
         let v = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey, .volumeNameKey])

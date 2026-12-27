@@ -89,6 +89,7 @@ if [ ! -x "$dovi/dovi_tool" ]; then
 fi
 cp "$dovi/dovi_tool" "$app/Contents/MacOS/"
 cp "$dovi/LICENSE" "$app/Contents/Resources/dovi_tool-LICENSE.txt"
+cp Sources/CXXHash/LICENSE "$app/Contents/Resources/xxHash-LICENSE.txt"
 cp Info.plist "$app/Contents/Info.plist"
 # Version: year.month.commit, for example 2026.12.54f89d4. A "+" at the end means changes that are not committed yet.
 # The build number counts the commits. Without Git, the numbers in Info.plist stay.

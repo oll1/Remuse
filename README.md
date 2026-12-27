@@ -72,7 +72,7 @@ Drop in MKV files or a folder, check the title and tracks, and press Start.
 - **Whole seasons:** choose the series for one episode, and the others use it too. "Continue Series" numbers files without useful names.
 - **Wrong episode numbers are noticed:** if the length of a file fits another episode better, Remuse says so and can correct it.
 - **Folders can be added again:** files that already have an MP4 are left out.
-- **Finished MP4s can be updated** with missing details, posters, chapters and better track names, without converting them again.
+- **Finished MP4s can be updated** with missing details, posters, chapters, checksums and better track names, without converting them again.
 - **Subtitle editor:** shows each picture next to its text and marks doubtful lines. Corrections are remembered for the series.
 - **Network drives:** Remuse measures the speed and works on the Mac when that is faster. Copies can be checked completely.
 - **Originals can be removed automatically,** only when the MP4 is bit-identical. Off by default.
@@ -123,6 +123,6 @@ The [runbook](RUNBOOK.md) has step-by-step instructions, troubleshooting and the
 
 ## License
 
-[MIT](LICENSE). The app includes [dovi_tool](https://github.com/quietvoid/dovi_tool), also under the MIT license.
+[MIT](LICENSE). The app includes [dovi_tool](https://github.com/quietvoid/dovi_tool), also under the MIT license, and [xxHash](https://github.com/Cyan4973/xxHash) under the BSD 2-Clause license.
 
 This product uses the TMDB API but is not endorsed or certified by TMDB.

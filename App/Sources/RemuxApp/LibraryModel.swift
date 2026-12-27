@@ -223,7 +223,7 @@ final class LibraryModel {
                     }
                     counts[result, default: 0] += 1
                     mark(url, result == .damaged ? "Damaged: the content changed since the last check, although nobody edited the file"
-                        : result == .notAsConverted ? "Damaged or changed by another program: picture or sound is not what Remuse stored when converting" : nil)
+                        : result == .contentDamaged ? "Damaged or changed by another program: picture or sound does not fit the checksums in the file" : nil)
                 } catch {
                     if Task.isCancelled { break }
                     failed.append(name)
@@ -235,7 +235,7 @@ final class LibraryModel {
             // Closed or replaced by another folder
             guard self.folders == folders, step == .checking else { return }
             step = nil
-            let parts = [(DamageCheck.Result.damaged, "damaged"), (.notAsConverted, "not as converted"), (.same, "unchanged"), (.asConverted, "unchanged since the conversion"), (.changed, "edited since the last check"), (.new, "checked for the first time")]
+            let parts = [(DamageCheck.Result.damaged, "damaged"), (.contentDamaged, "with wrong picture or sound"), (.same, "unchanged"), (.contentSame, "with the right checksums inside"), (.changed, "edited since the last check"), (.new, "checked for the first time")]
             var text = parts.compactMap { result, word in counts[result].map { "\($0) \(word)" } }
             if !failed.isEmpty { text.append("\(failed.count) could not be read") }
             if recent > 0 { text.append("\(recent) left out, because they were completely checked in the last \(Self.pause) days") }

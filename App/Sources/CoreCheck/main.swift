@@ -1,6 +1,7 @@
 // Checks for RemuxCore. Run with: swift run CoreCheck
 // Creates small test videos with ffmpeg; needs no other files.
 import AVFoundation
+import CryptoKit
 import Foundation
 @testable import RemuxCore
 
@@ -596,6 +597,17 @@ print("Damage")
     try flip(size - 5)
     check("damage: found by the quick check", try await sums.check(video, full: false) == .damaged)
     try flip(size - 5)
+    // Records of older versions with SHA-256
+    var text = try JSONDecoder().decode([String: DamageCheck.Record].self, from: Data(contentsOf: saved))
+    text[video.path]!.all = Data(SHA256.hash(data: try Data(contentsOf: video)))
+    try JSONEncoder().encode(text).write(to: saved)
+    let older = DamageCheck(saved)
+    try flip(between)
+    check("damage: found with an old checksum", try await older.check(video, full: true) == .damaged)
+    try flip(between)
+    check("damage: old checksum is still right", try await older.check(video, full: true) == .same)
+    let renewed = try JSONDecoder().decode([String: DamageCheck.Record].self, from: Data(contentsOf: saved))
+    check("damage: and is replaced", renewed[video.path]?.all?.count == 16)
     try flip(9)
     try touch(day + 100)
     check("damage: an edited file is only changed", try await sums.check(video, full: true) == .changed)

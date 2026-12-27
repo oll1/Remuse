@@ -1,48 +1,47 @@
+import CryptoKit
 import Foundation
 
-/// Checksums of the video and audio data, stored in the MP4 when it was found to be equal to the original.
+/// Checksums of the video and audio data, stored in the MP4.
 /// They stay right when tags, chapters or the name change, and are known on every Mac.
-/// MD5 is enough: it only has to find accidental damage. Whoever forges a file can also change the tag.
 public struct ContentHash: Sendable, Equatable {
     static let tag = "REMUSE_HASH"
-    let video: String, audio: [String]
+    enum Kind: String, Sendable { case md5, xxh3 = "xxh3-128" }
+    var kind = Kind.xxh3
+    /// Such as "2026-12-27" when they were added to a finished MP4. Then it is not known whether it was still like the original.
+    var added: String?
+    var video: String, audio: [String]
 
     // MARK: Text
 
-    /// The version tells how it was made: MD5 of the data of the first video track and all audio tracks, as it is stored in the file
-    var text: String { "v1 md5 video=\(video) audio=\(audio.joined(separator: ","))" }
+    /// The checksums are those of the data of the first video track and of all audio tracks, as it is stored in the file.
+    /// Version 1 was only used on December 27, 2026.
+    var text: String {
+        "v2 \(kind.rawValue) \(added.map { "added=\($0)" } ?? "converted") video=\(video) audio=\(audio.joined(separator: ","))"
+    }
 
-    init(video: String, audio: [String]) { self.video = video; self.audio = audio }
+    init(kind: Kind = .xxh3, added: String? = nil, video: String, audio: [String]) { (self.kind, self.added, self.video, self.audio) = (kind, added, video, audio) }
     /// Nil for other text, or a newer version
     init?(_ text: String) {
-        guard let m = text.wholeMatch(of: #/v1 md5 video=([0-9a-f]{32}) audio=([0-9a-f]{32}(?:,[0-9a-f]{32})*)/#) else { return nil }
-        self.init(video: String(m.1), audio: m.2.split(separator: ",").map(String.init))
+        let hashes = #/video=([0-9a-f]{32}) audio=([0-9a-f]{32}(?:,[0-9a-f]{32})*)/#
+        guard let h = text.firstMatch(of: hashes), h.range.upperBound == text.endIndex else { return nil }
+        let start = text[..<h.range.lowerBound]
+        if start == "v1 md5 " { kind = .md5 }
+        else if let m = start.wholeMatch(of: #/v2 xxh3-128 (?:converted|added=(\d{4}-\d\d-\d\d)) /#) { added = m.1.map(String.init) }
+        else { return nil }
+        (video, audio) = (String(h.1), h.2.split(separator: ",").map(String.init))
     }
-    init?(tags: [String: String]) {
-        guard let text = tags.first(where: { $0.key.uppercased() == Self.tag })?.value else { return nil }
-        self.init(text)
-    }
-
-    // MARK: Making
-
-    /// For ffmpeg. Nothing is decoded, so the version of ffmpeg doesn't matter. The input needs "-ignore_editlist 1".
-    static func arguments(output: String) -> [String] {
-        ["-map", "0:v:0", "-map", "0:a", "-c", "copy", "-f", "streamhash", "-hash", "md5", "-y", output]
-    }
-    static func read(_ file: URL) throws -> ContentHash {
-        let sums = try QualityCheck.read(file)
-        return .init(video: sums.video, audio: sums.audio.split(separator: " ").map(String.init))
-    }
+    private static func text(in tags: [String: String]) -> String { tags.first { $0.key.uppercased() == tag }?.value ?? "" }
+    init?(tags: [String: String]) { self.init(Self.text(in: tags)) }
+    /// Also those of a newer version, which are left alone
+    public static func isStored(in info: MediaInfo) -> Bool { !text(in: info.tags).isEmpty }
 
     /// Room for the tag in the index, see `TrackNames.placeholder`
-    static func room(audio: Int) -> Int { 160 + 33 * audio }
+    static func room(audio: Int) -> Int { 180 + 33 * audio }
 
     /// Puts the tag into the free room of a new MP4, so that the index can stay at the start
     func write(to mp4: URL) throws {
         try TrackNames.edit(mp4) { try Metadata.apply([.init(key: Self.tag, value: text)], to: $0) }
     }
-
-    // MARK: Checking
 
     /// What the file says about itself. Nil for files without it, also those of other programs.
     public static func stored(in url: URL) async -> ContentHash? {
@@ -51,25 +50,48 @@ public struct ContentHash: Sendable, Equatable {
         return ContentHash(text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    /// Reads the whole file. Only fails when it can't be read.
-    public func check(_ url: URL, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> [FrameCheck.Line] {
-        let output = FileManager.default.temporaryDirectory.appendingPathComponent("Remuse-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: output) }
-        let length = try await MediaInfo.read(url).duration
-        // Otherwise the memory of this Mac would be checked instead of the drive
-        await Task.detached { Drive.forget(url) }.value
-        try await ProcessRunner.run(
-            Tools.locate("ffmpeg"), ["-nostdin", "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-ignore_editlist", "1", "-i", url.path] + Self.arguments(output: output.path)
-        ) { line in
-            guard length > 0, line.hasPrefix("out_time_us="), let time = Double(line.dropFirst(12)) else { return }
-            progress(min(1, max(0, time / 1e6 / length)))
-        }
-        return lines(try Self.read(output))
+    // MARK: Reading
+
+    /// Reads the file once, for its tracks and for `whole`. `isComplete` is false when the file ends too early.
+    static func read(_ url: URL, _ kind: Kind = .xxh3, whole: [Checksum] = [], fromDrive: Bool = true, read: (Int64) -> Void = { _ in }) throws -> (hash: ContentHash, isComplete: Bool) {
+        let tracks = try {
+            let file = try FileHandle(forReadingFrom: url)
+            defer { try? file.close() }
+            return try MP4Index.tracks(in: MP4Index.read(file).0).map { (chunks: $0, sum: kind == .md5 ? OldChecksum<Insecure.MD5>() as Checksum : XXH3()) }
+        }()
+        let isComplete = try FileReader.read(url, whole: whole, tracks: tracks, fromDrive: fromDrive, read: read)
+        let sums = tracks.map { $0.sum.value().map { String(format: "%02x", $0) }.joined() }
+        return (.init(kind: kind, video: sums[0], audio: Array(sums.dropFirst())), isComplete)
     }
 
+    /// For a file that is known to be fine. `progress` is between 0 and 1.
+    static func make(_ url: URL, added: Date? = nil, fromDrive: Bool = true, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> ContentHash {
+        let size = Double(max(1, CopyCheck.Stamp(url)?.size ?? 1))
+        let reading = Task.detached { try read(url, fromDrive: fromDrive) { progress(min(1, Double($0) / size)) } }
+        var (hash, isComplete) = try await withTaskCancellationHandler { try await reading.value } onCancel: { reading.cancel() }
+        try Task.checkCancellation()
+        guard isComplete else { throw RemuxError("The end of the file is missing.") }
+        hash.added = added.map { $0.formatted(.verbatim("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits)", timeZone: .current, calendar: .init(identifier: .gregorian))) }
+        return hash
+    }
+
+    // MARK: Checking
+
+    /// Reads the whole file. Only fails when it can't be read.
+    public func check(_ url: URL, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> [FrameCheck.Line] {
+        let size = Double(max(1, CopyCheck.Stamp(url)?.size ?? 1)), kind = kind
+        let reading = Task.detached { try Self.read(url, kind) { progress(min(1, Double($0) / size)) }.hash }
+        let now = try await withTaskCancellationHandler { try await reading.value } onCancel: { reading.cancel() }
+        try Task.checkCancellation()
+        return lines(now)
+    }
+
+    func isSame(_ now: ContentHash) -> Bool { video == now.video && audio == now.audio }
+
     func lines(_ now: ContentHash) -> [FrameCheck.Line] {
+        let since = added.map { "\($0), when its checksum was added" } ?? "the conversion"
         func line(_ what: String, _ isSame: Bool) -> FrameCheck.Line {
-            .init(text: isSame ? "\(what) is unchanged since the conversion." : "\(what) is damaged, or was changed by another program.", isSame: isSame)
+            .init(text: isSame ? "\(what) is unchanged since \(since)." : "\(what) is damaged, or was changed by another program.", isSame: isSame)
         }
         guard now.audio.count == audio.count else { return [line("The picture", now.video == video), .init(text: "The number of audio tracks has changed.", isSame: false)] }
         return [line("The picture", now.video == video)] + audio.indices.map { line(audio.count > 1 ? "Audio track \($0 + 1)" : "The sound", now.audio[$0] == audio[$0]) }

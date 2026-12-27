@@ -55,6 +55,58 @@ enum MP4Index {
         return true
     }
 
+    // MARK: Data of the tracks
+
+    /// A piece of a track in the file
+    struct Chunk: Equatable { let start: UInt64, end: UInt64 }
+
+    /// Where the data of the first video track and of all audio tracks is, in the order of playing
+    static func tracks(in index: Data) throws -> [[Chunk]] {
+        let unsupported = RemuxError("The structure of this MP4 is not supported.")
+        guard let moov = boxes(index, 0..<index.count).first, moov.type == "moov" else { throw unsupported }
+        func child(_ b: Box?, _ type: String) -> Box? { b.flatMap { b in boxes(index, b.body..<b.end).first { $0.type == type } } }
+        var video: [Chunk]?, audio: [[Chunk]] = []
+        for track in boxes(index, moov.body..<moov.end) where track.type == "trak" {
+            let media = child(track, "mdia")
+            guard let handler = child(media, "hdlr"), handler.end - handler.body >= 12 else { continue }
+            let kind = String(decoding: index[handler.body + 8..<handler.body + 12], as: Unicode.ASCII.self)
+            guard kind == "soun" || (kind == "vide" && video == nil) else { continue }
+            let table = child(child(media, "minf"), "stbl")
+            guard let sizes = child(table, "stsz"), let groups = child(table, "stsc"), let places = child(table, "stco") ?? child(table, "co64") else { throw unsupported }
+            let found = try chunks(index, sizes, groups, places, isLarge: places.type == "co64")
+            if kind == "vide" { video = found } else { audio.append(found) }
+        }
+        guard let video, !video.isEmpty, !audio.isEmpty else { throw unsupported }
+        return [video] + audio
+    }
+
+    /// The tables can have millions of entries
+    private static func chunks(_ index: Data, _ sizes: Box, _ groups: Box, _ places: Box, isLarge: Bool) throws -> [Chunk] {
+        try index.withUnsafeBytes { raw in
+            func number(_ at: Int) -> Int { Int(UInt32(bigEndian: raw.loadUnaligned(fromByteOffset: at, as: UInt32.self))) }
+            let unsupported = RemuxError("The structure of this MP4 is not supported.")
+            guard sizes.end - sizes.body >= 12, groups.end - groups.body >= 8, places.end - places.body >= 8 else { throw unsupported }
+            let same = number(sizes.body + 4), samples = number(sizes.body + 8), groupCount = number(groups.body + 4), count = number(places.body + 4), width = isLarge ? 8 : 4
+            guard same > 0 || sizes.end - sizes.body >= 12 + samples * 4, groups.end - groups.body >= 8 + groupCount * 12, places.end - places.body >= 8 + count * width else { throw unsupported }
+            var result: [Chunk] = [], sample = 0, group = 0
+            result.reserveCapacity(count)
+            for n in 0..<count {
+                while group + 1 < groupCount, number(groups.body + 8 + (group + 1) * 12) <= n + 1 { group += 1 }
+                guard group < groupCount else { throw unsupported }
+                let last = min(samples, sample + number(groups.body + 12 + group * 12))
+                var bytes = same * (last - sample)
+                if same == 0 { for s in sample..<last { bytes += number(sizes.body + 12 + s * 4) } }
+                sample = last
+                let at = places.body + 8 + n * width
+                let start = isLarge ? UInt64(number(at)) << 32 | UInt64(number(at + 4)) : UInt64(number(at))
+                result.append(Chunk(start: start, end: start + UInt64(bytes)))
+            }
+            // Every sample has to be somewhere
+            guard sample == samples else { throw unsupported }
+            return result
+        }
+    }
+
     static func box(_ type: String, _ content: Data) -> Data { bytes(UInt32(content.count + 8)) + Data(type.utf8) + content }
     static func bytes<T: FixedWidthInteger>(_ v: T) -> Data { withUnsafeBytes(of: v.bigEndian) { Data($0) } }
 

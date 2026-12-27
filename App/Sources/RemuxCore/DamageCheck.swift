@@ -12,19 +12,19 @@ public actor DamageCheck {
         case changed
         /// Other content, although size and date are the same
         case damaged
-        /// Seen for the first time or edited since then, but video and audio are still what Remuse stored when converting
-        case asConverted
-        /// Video or audio are not what Remuse stored when converting
-        case notAsConverted
+        /// Seen for the first time or edited since then, but video and audio fit the checksums inside the file
+        case contentSame
+        /// Video or audio don't fit the checksums inside the file
+        case contentDamaged
 
-        public var isDamage: Bool { self == .damaged || self == .notAsConverted }
+        public var isDamage: Bool { self == .damaged || self == .contentDamaged }
     }
 
     struct Record: Codable, Equatable {
         var size: Int64, date: Date
         /// Of parts of the file
         var samples: Data
-        /// Of all of it, and when it was read completely
+        /// Of all of it, and when it was read completely. Made with SHA-256 (32 bytes) until December 27, 2026, now with XXH3 (16 bytes).
         var all: Data?, lastFull: Date?
     }
 
@@ -44,27 +44,31 @@ public actor DamageCheck {
         let old = records[url.path]
         // Some network drives only keep whole or even seconds
         let isUntouched = old.map { $0.size == stamp.size && abs($0.date.timeIntervalSince(stamp.date)) <= 2 } ?? false
-        // Without an earlier checksum of everything, only the one inside the file can tell something. Then it is read twice.
-        let content = full && !(isUntouched && old?.all != nil) ? await ContentHash.stored(in: url) : nil
-        let reading = Task.detached { () throws -> (Data, Data?) in
+        let content = full ? await ContentHash.stored(in: url) : nil, isOldKind = isUntouched && old?.all?.count == 32
+        let reading = Task.detached { () throws -> (samples: Data, all: Data?, old: Data?, isContentSame: Bool?) in
             let samples = try Self.samples(of: url)
             read(0)
-            return (samples, full ? try Drive.checksum(of: url) { read(content == nil ? $0 : $0 / 2) } : nil)
+            guard full else { return (samples, nil, nil, nil) }
+            // Everything is read once for all checksums
+            let sum = XXH3(), oldSum = isOldKind ? OldChecksum<SHA256>() : nil, whole: [Checksum] = [sum] + (oldSum.map { [$0] } ?? [])
+            var isContentSame: Bool?
+            if let content { isContentSame = try content.isSame(ContentHash.read(url, content.kind, whole: whole, read: read).hash) }
+            else { try FileReader.read(url, whole: whole, read: read) }
+            return (samples, sum.value(), oldSum?.value(), isContentSame)
         }
-        let (samples, all) = try await withTaskCancellationHandler { try await reading.value } onCancel: { reading.cancel() }
+        let (samples, all, oldAll, isContentSame) = try await withTaskCancellationHandler { try await reading.value } onCancel: { reading.cancel() }
         try Task.checkCancellation()
-        let isContentSame = try await content?.check(url) { read(Int64(Double(stamp.size) * (1 + $0) / 2)) }.allSatisfy(\.isSame)
         // Someone is writing to it
         guard CopyCheck.Stamp(url) == stamp else { throw RemuxError("The file was changed during the check.") }
 
-        if let old, isUntouched, old.samples != samples || (all != nil && old.all != nil && old.all != all) { return .damaged }
+        if let old, isUntouched, old.samples != samples || (all != nil && old.all != nil && old.all != (oldAll ?? all)) { return .damaged }
         // Not remembered, otherwise it would count as unchanged the next time
-        if isContentSame == false { return .notAsConverted }
+        if isContentSame == false { return .contentDamaged }
         var new = isUntouched ? old! : Record(size: stamp.size, date: stamp.date, samples: samples)
         if let all { (new.all, new.lastFull) = (all, .now) }
         if new != old { records[url.path] = new; isSaved = false }
         if full || Date.now.timeIntervalSince(lastSave) > 5 { save() }
-        return isContentSame == true ? .asConverted : old == nil ? .new : isUntouched ? .same : .changed
+        return isUntouched && (!full || old?.all != nil) ? .same : isContentSame == true ? .contentSame : old == nil ? .new : isUntouched ? .same : .changed
     }
 
     /// Files that were completely read since `date` and not touched afterwards

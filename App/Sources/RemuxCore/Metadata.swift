@@ -13,7 +13,7 @@ public enum Metadata {
             [
                 "title": "Title", "media_type": "Type", "show": "Series", "season_number": "Season", "episode_sort": "Episode",
                 "episode_id": "Episode number", "description": "Description", "synopsis": "Long description", "date": "Date", "genre": "Genre",
-                "network": "Network", "hd_video": "HD/4K flag",
+                "network": "Network", "hd_video": "HD/4K flag", ContentHash.tag: "Checksums",
             ][key] ?? key
         }
         public var text: String {
@@ -94,12 +94,19 @@ public enum Metadata {
     }
 
     /// Corrects names, chapters and tags. Video, audio and subtitles are neither moved nor changed.
+    /// `addsChecksums`: reads all of the file, if it has none yet. `progress` is for that, between 0 and 1.
     /// Returns the file as it is now.
-    public static func update(_ url: URL, _ changes: [Change], poster: Poster? = nil) async throws -> MediaInfo {
+    public static func update(_ url: URL, _ changes: [Change], poster: Poster? = nil, addsChecksums: Bool = false, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> MediaInfo {
         _ = try await AudioNames.fix(MediaInfo.read(url))
         let before = try await MediaInfo.read(url), chapters = await ChapterRepair.needed(for: url) != nil, names = await TrackNames.areMissing(in: url)
+        var changes = changes
+        if addsChecksums, !ContentHash.isStored(in: before) {
+            // For example an MP4 for streaming, which has several indexes
+            guard (try? MP4Index.tracks(in: MP4Index.read(FileHandle(forReadingFrom: url)).0)) != nil else { throw RemuxError("Checksums can't be made for this kind of MP4. Turn off “Add checksums” to update the rest.") }
+            changes.append(.init(key: ContentHash.tag, value: try await ContentHash.make(url, added: .now, progress: progress).text))
+        }
         guard chapters || names || !changes.isEmpty || poster != nil else { return before }
-        let undo = try await Task.detached {
+        let undo = try await Task.detached { [changes] in
             try MP4Index.replace(in: url) { index, end in
                 let fixed = try chapters ? ChapterRepair.corrected(index, at: end) : (Data(), index)
                 return (fixed.0, try apply(changes, poster, to: TrackNames.added(to: fixed.1) ?? fixed.1))

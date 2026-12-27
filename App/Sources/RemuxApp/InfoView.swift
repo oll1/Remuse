@@ -102,7 +102,7 @@ struct InfoView: View {
                     if info.canCompare {
                         Button("Compare Every Frame") { info.compare() }.help("Checks whether picture and sound are bit-identical")
                     }
-                    if info.canVerify { Button("Check for Damage") { info.verify() }.help("Compares picture and sound with the checksums that Remuse stored when converting") }
+                    if info.canVerify { Button("Check for Damage") { info.verify() }.help("Compares picture and sound with the checksums that Remuse stored in the file") }
                     if !info.toMeasure.isEmpty { Button("Measure Dolby Vision Layers") { info.measure() }.help("Shows the size of the second layer") }
                     Text("Reads everything, which can take minutes.").foregroundStyle(.secondary)
                 }

@@ -41,7 +41,7 @@ final class InfoModel {
     /// What comparing all frames found
     private(set) var check: [FrameCheck.Line] = []
     private(set) var checkError: String?
-    /// Whether picture and sound are still what Remuse stored when converting
+    /// Whether picture and sound still fit the checksums in the file
     private(set) var verified: [FrameCheck.Line] = []
     var canVerify: Bool { verified.isEmpty && files.contains { $0.report?.contentHash != nil } }
     enum Page { case details, picture }

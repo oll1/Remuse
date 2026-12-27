@@ -33,6 +33,11 @@ enum Preferences {
         set { UserDefaults.standard.set(newValue, forKey: "saveNextToOriginal") }
     }
 
+    static var addsChecksums: Bool {
+        get { UserDefaults.standard.object(forKey: "addsChecksums") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "addsChecksums") }
+    }
+
     static var addsPoster: Bool {
         get { UserDefaults.standard.bool(forKey: "addsPoster") }
         set { UserDefaults.standard.set(newValue, forKey: "addsPoster") }

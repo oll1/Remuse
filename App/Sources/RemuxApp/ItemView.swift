@@ -69,6 +69,12 @@ struct ItemView: View {
             ForEach(item.tagChanges.filter { $0.key != "synopsis" }) { change in
                 LabeledContent(change.label) { Text(change.text).lineLimit(2) }
             }
+            if !item.hasChecksums {
+                Toggle(isOn: Binding { model.addsChecksums } set: { model.addsChecksums = $0 }) {
+                    Text("Add checksums")
+                    Text("Later, they show whether picture or sound was damaged on the drive. The whole file is read, so the update takes longer. Applies to all files.")
+                }
+            }
             if !item.hasUpdates { Text(item.isLookingUp ? "Looking for missing details…" : "Nothing to update").foregroundStyle(.secondary) }
         }
     }
