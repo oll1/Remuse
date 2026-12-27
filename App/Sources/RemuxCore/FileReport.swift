@@ -154,7 +154,7 @@ public struct FileReport: Sendable {
             ("Container", container.contains("matroska") ? "Matroska (MKV)" : container.contains("mp4") ? "MP4" : container == "mpegts" ? "Blu-ray stream (M2TS)" : container),
             ("Size", bytes.map(Self.size)), ("Length", length > 0 ? formatDuration(length) : nil), ("Bit rate", rate(bytes)),
             ("Title", tags["title"]), ("Created at", tags["creation_time"].map(Self.localTime)), ("Created by", tags["encoder"]),
-            ("Cover picture", streams.contains(where: isPicture) ? "Yes" : nil), ("Checksums", hash?.origin),
+            ("Cover picture", streams.contains(where: isPicture) ? "Yes" : nil), ("Checksums", hash?.origin), ("Unique ID", ContentHash.storedID(tags)),
         ])
 
         let codec = v.codec_name ?? "", width = v.width ?? 0, height = v.height ?? 0
@@ -229,7 +229,7 @@ public struct FileReport: Sendable {
 
     private static func details(_ tags: [String: String]) -> [Row] {
         var tags = tags
-        for key in ["title", "encoder", "creation_time", "major_brand", "minor_version", "compatible_brands", ContentHash.tag.lowercased()] { tags[key] = nil }
+        for key in ["title", "encoder", "creation_time", "major_brand", "minor_version", "compatible_brands", ContentHash.tag.lowercased(), ContentHash.idTag.lowercased()] { tags[key] = nil }
         if tags["synopsis"] == tags["description"] { tags["synopsis"] = nil }
         let names = [
             ("media_type", "Type"), ("show", "Series"), ("season_number", "Season"), ("episode_sort", "Episode"), ("episode_id", "Episode ID"), ("date", "Date"), ("genre", "Genre"), ("network", "Network"),
@@ -426,7 +426,7 @@ public struct FileReport: Sendable {
             return Section(title: title, lines: labels.map { label in
                 let first = row(a, label), second = row(b, label), l = first?.value, r = second?.value
                 // A file without checksums says nothing about its content
-                let isUnknown = label.hasPrefix("Checksum") && (l == nil || r == nil)
+                let isUnknown = (label.hasPrefix("Checksum") || label == "Unique ID") && (l == nil || r == nil)
                 return Line(label: label, left: l, right: r, isDifferent: isPair && l != r && !isUnknown && (!isMissing || label == "Track"), leftNote: first?.note, rightNote: second?.note)
             }, isMissing: isMissing)
         }

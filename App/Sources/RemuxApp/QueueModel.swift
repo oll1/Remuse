@@ -121,7 +121,7 @@ final class QueueItem: Identifiable {
     var needsPoster: Bool { addsPoster && found?.poster.isEmpty == false && !(onlyUpdates && info?.hasCover == true) }
     /// The switch for all files. New MP4s always get them.
     var addsChecksums = false
-    var hasChecksums: Bool { info.map(ContentHash.isStored) ?? false }
+    var hasChecksums: Bool { info.map(ContentHash.isComplete) ?? false }
     var needsChecksums: Bool { onlyUpdates && addsChecksums && info != nil && !hasChecksums }
     /// Why the MP4 was made without the poster
     var posterError: String?

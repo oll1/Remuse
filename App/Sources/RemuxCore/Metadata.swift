@@ -13,7 +13,7 @@ public enum Metadata {
             [
                 "title": "Title", "media_type": "Type", "show": "Series", "season_number": "Season", "episode_sort": "Episode",
                 "episode_id": "Episode number", "description": "Description", "synopsis": "Long description", "date": "Date", "genre": "Genre",
-                "network": "Network", "hd_video": "HD/4K flag", ContentHash.tag: "Checksums",
+                "network": "Network", "hd_video": "HD/4K flag", ContentHash.tag: "Checksums", ContentHash.idTag: "Unique ID",
             ][key] ?? key
         }
         public var text: String {
@@ -103,7 +103,9 @@ public enum Metadata {
         if addsChecksums, !ContentHash.isStored(in: before) {
             // For example an MP4 for streaming, which has several indexes
             guard (try? MP4Index.tracks(in: MP4Index.read(FileHandle(forReadingFrom: url)).0)) != nil else { throw RemuxError("Checksums can't be made for this kind of MP4. Turn off “Add checksums” to update the rest.") }
-            changes.append(.init(key: ContentHash.tag, value: try await ContentHash.make(url, added: .now, progress: progress).text))
+            changes += try await ContentHash.make(url, added: .now, progress: progress).changes
+        } else if addsChecksums, let id = ContentHash.missingID(in: before) {
+            changes.append(id)
         }
         guard chapters || names || !changes.isEmpty || poster != nil else { return before }
         let undo = try await Task.detached { [changes] in
@@ -143,11 +145,11 @@ public enum Metadata {
     static func apply(_ changes: [Change], _ poster: Poster? = nil, to index: Data) throws -> Data {
         guard !changes.isEmpty || poster != nil else { return index }
         let unsupported = RemuxError("The structure of this MP4 is not supported.")
-        var drop: [[UInt8]] = [], added = Data(), own = false
+        var drop: [[UInt8]] = [], added = Data(), own: [String] = []
         for c in changes {
-            if c.key == ContentHash.tag {
+            if [ContentHash.tag, ContentHash.idTag].contains(c.key) {
                 // Not one of Apple's, so it is stored with its name
-                own = true
+                own.append(c.key)
                 if !c.value.isEmpty {
                     added += MP4Index.box("----", MP4Index.box("mean", Data(count: 4) + Data("com.apple.iTunes".utf8)) + MP4Index.box("name", Data(count: 4) + Data(c.key.utf8))
                         + MP4Index.box("data", MP4Index.bytes(UInt32(1)) + Data(count: 4) + Data(c.value.utf8)))
@@ -180,7 +182,7 @@ public enum Metadata {
         func type(_ b: MP4Index.Box) -> [UInt8] { Array(index[b.start + 4..<b.start + 8]) }
 
         func isOwn(_ b: MP4Index.Box) -> Bool {
-            b.type == "----" && MP4Index.boxes(index, b.body..<b.end).contains { $0.type == "name" && index[$0.body..<$0.end].dropFirst(4).elementsEqual(ContentHash.tag.utf8) }
+            b.type == "----" && MP4Index.boxes(index, b.body..<b.end).contains { b in b.type == "name" && own.contains { index[b.body..<b.end].dropFirst(4).elementsEqual($0.utf8) } }
         }
 
         let newList = MP4Index.box("ilst", added)
@@ -199,7 +201,7 @@ public enum Metadata {
                 var parts = try rebuild(meta.body + head..<meta.end) { list in
                     guard list.type == "ilst", !hasList else { return nil }
                     hasList = true
-                    return MP4Index.box("ilst", try rebuild(list.body..<list.end) { drop.contains(type($0)) || (own && isOwn($0)) ? Data() : nil } + added)
+                    return MP4Index.box("ilst", try rebuild(list.body..<list.end) { drop.contains(type($0)) || isOwn($0) ? Data() : nil } + added)
                 }
                 if !hasList { parts += newList }
                 return MP4Index.box("meta", index[meta.body..<meta.body + head] + parts)

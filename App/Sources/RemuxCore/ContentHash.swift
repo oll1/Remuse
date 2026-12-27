@@ -4,7 +4,7 @@ import Foundation
 /// Checksums of the video and audio data, stored in the MP4.
 /// They stay right when tags, chapters or the name change, and are known on every Mac.
 public struct ContentHash: Sendable, Equatable {
-    static let tag = "REMUSE_HASH"
+    static let tag = "REMUSE_HASH", idTag = "REMUSE_ID"
     enum Kind: String, Sendable { case md5, xxh3 = "xxh3-128" }
     var kind = Kind.xxh3
     /// Such as "2026-12-27" when they were added to a finished MP4. Then it is not known whether it was still like the original.
@@ -19,6 +19,14 @@ public struct ContentHash: Sendable, Equatable {
         "v2 \(kind.rawValue) \(added.map { "added=\($0)" } ?? "converted") video=\(video) audio=\(audio.joined(separator: ","))"
     }
 
+    /// SHA-256 of the checksums. Files with the same picture and sound have the same ID, whatever their name, details and date are.
+    /// So the origin and the version of the text are left out.
+    var id: String {
+        SHA256.hash(data: Data("\(kind.rawValue) video=\(video) audio=\(audio.joined(separator: ","))".utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+    /// What is stored in the file
+    var changes: [Metadata.Change] { [.init(key: Self.tag, value: text), .init(key: Self.idTag, value: id)] }
+
     init(kind: Kind = .xxh3, added: String? = nil, video: String, audio: [String]) { (self.kind, self.added, self.video, self.audio) = (kind, added, video, audio) }
     /// Nil for other text, or a newer version
     init?(_ text: String) {
@@ -32,17 +40,28 @@ public struct ContentHash: Sendable, Equatable {
     }
     /// For the report
     var origin: String { (kind == .md5 ? "MD5" : "XXH3 with 128 bits") + (added.map { ", added on \($0)" } ?? ", made when converting") }
-    private static func text(in tags: [String: String]) -> String { tags.first { $0.key.uppercased() == tag }?.value ?? "" }
+    private static func text(in tags: [String: String], _ key: String = tag) -> String { tags.first { $0.key.uppercased() == key }?.value ?? "" }
+    static func storedID(_ tags: [String: String]) -> String? {
+        let id = text(in: tags, idTag)
+        return id.isEmpty ? nil : id
+    }
     init?(tags: [String: String]) { self.init(Self.text(in: tags)) }
     /// Also those of a newer version, which are left alone
     public static func isStored(in info: MediaInfo) -> Bool { !text(in: info.tags).isEmpty }
+    /// The ID that belongs to the checksums in the file, when it is missing. It can be added without reading the file.
+    static func missingID(in info: MediaInfo) -> Metadata.Change? {
+        guard let hash = ContentHash(tags: info.tags), storedID(info.tags) != hash.id else { return nil }
+        return .init(key: idTag, value: hash.id)
+    }
+    /// Nothing is left to add
+    public static func isComplete(in info: MediaInfo) -> Bool { isStored(in: info) && missingID(in: info) == nil }
 
     /// Room for the tag in the index, see `TrackNames.placeholder`
-    static func room(audio: Int) -> Int { 180 + 33 * audio }
+    static func room(audio: Int) -> Int { 320 + 33 * audio }
 
-    /// Puts the tag into the free room of a new MP4, so that the index can stay at the start
+    /// Puts the tags into the free room of a new MP4, so that the index can stay at the start
     func write(to mp4: URL) throws {
-        try TrackNames.edit(mp4) { try Metadata.apply([.init(key: Self.tag, value: text)], to: $0) }
+        try TrackNames.edit(mp4) { try Metadata.apply(changes, to: $0) }
     }
 
     /// What the file says about itself. Nil for files without it, also those of other programs.

@@ -25,6 +25,8 @@ func checkStoredHashes(_ output: URL, source: URL, in folder: URL) async throws 
     var later = two
     later.added = "2026-12-27"
     check("hash: text with a date", ContentHash(later.text) == later && later.lines(two)[0].text.contains("since 2026-12-27") && two.lines(two)[0].text.contains("since the conversion"), later.text)
+    // Made with shasum -a 256
+    check("id: right, and the same with a date", two.id == "4905ded4ccbe8784fbb956a88a3cad71f76eabdb7ca3c3307fd5d8353e793290" && later.id == two.id && ContentHash(video: a, audio: [b, a]).id != two.id, two.id)
     check("hash: first version", ContentHash("v1 md5 video=\(a) audio=\(a),\(b)") == .init(kind: .md5, video: a, audio: [a, b]))
     // Made with xxhsum -H2
     let data = Data((0..<3_000_001).map { UInt8(truncatingIfNeeded: ($0 * 31) >> 7) }), whole = XXH3(), pieces = XXH3()
@@ -50,10 +52,11 @@ func checkStoredHashes(_ output: URL, source: URL, in folder: URL) async throws 
     let report = try await FileReport.read(mp4)
     check("hash: shown in the report", report.contentHash == stored && report.general.contains { $0.label == "Checksums" } && !report.tags.contains { $0.value.contains("video=") })
 
+    check("id: stored when converting, and shown", ContentHash.storedID(tags) == stored.id && report.general.contains { $0.label == "Unique ID" && $0.value == stored.id } && !report.tags.contains { $0.value == stored.id })
     let shown = FileReport.sections(report, nil).flatMap(\.lines).filter { $0.label == "Checksum (XXH3)" }.map(\.left)
     check("hash: shown next to the tracks", shown == [stored.video, stored.audio[0]], "\(shown)")
     let plain = try await FileReport.read(source), pair = FileReport.sections(plain, report).flatMap(\.lines).filter { $0.label.hasPrefix("Checksum") }
-    check("hash: a file without them is not different", pair.count == 3 && !pair.contains(where: \.isDifferent), "\(pair)")
+    check("hash: a file without them is not different", pair.count == 3 && !pair.contains(where: \.isDifferent) && FileReport.sections(plain, report).flatMap(\.lines).contains { $0.label == "Unique ID" && !$0.isDifferent }, "\(pair)")
     let titles = FileReport.sections(report, nil).map(\.title)
     check("report: details follow general", titles.firstIndex(of: "Details") == titles.firstIndex(of: "General").map { $0 + 1 }, "\(titles)")
     var checked = report
@@ -70,7 +73,7 @@ func checkStoredHashes(_ output: URL, source: URL, in folder: URL) async throws 
     let updated = try await Metadata.update(mp4, [.init(key: "genre", value: "Horror")])
     try fm.setAttributes([.modificationDate: Date.now.addingTimeInterval(-500)], ofItemAtPath: mp4.path)
     let kept = await ContentHash.stored(in: mp4), edited = try await sums.check(mp4, full: true)
-    check("hash: still right after an update", updated.tags["genre"] == "Horror" && kept == stored && edited == .contentSame, "\(edited)")
+    check("hash: still right after an update", updated.tags["genre"] == "Horror" && kept == stored && ContentHash.storedID(updated.tags) == stored.id && edited == .contentSame, "\(edited)")
 
     // One bit in the middle of the video data
     let handle = try FileHandle(forUpdating: mp4), size = try handle.seekToEnd()
@@ -94,9 +97,16 @@ func checkStoredHashes(_ output: URL, source: URL, in folder: URL) async throws 
     check("hash: first version is still checked", try await DamageCheck(nil).check(old, full: true) == .contentSame)
     try fresh("")
     check("hash: no tag", await ContentHash.stored(in: old) == nil)
+    // Files from before the ID
+    try fresh(stored.text)
+    _ = try MP4Index.replace(in: old) { index, _ in (Data(), try Metadata.apply([.init(key: ContentHash.idTag, value: "")], to: index)) }
+    let noID = try await MediaInfo.read(old), fixed = try await Metadata.update(old, [], addsChecksums: true)
+    check("id: added to checksums from before", !ContentHash.isComplete(in: noID) && ContentHash.isStored(in: noID) && ContentHash.isComplete(in: fixed) && ContentHash.storedID(fixed.tags) == stored.id && ContentHash(tags: fixed.tags) == stored)
+    try fresh("")
     let without = try await Metadata.update(old, [])
     check("hash: only added on request", !ContentHash.isStored(in: without))
     let with = try await Metadata.update(old, [.init(key: "genre", value: "Drama 2")], addsChecksums: true), added = await ContentHash.stored(in: old)
+    check("id: the same as after converting", ContentHash.storedID(with.tags) == stored.id)
     check("hash: added to a finished MP4", ContentHash.isStored(in: with) && with.tags["genre"] == "Drama 2" && added?.video == stored.video && added?.audio == stored.audio && added?.added?.count == 10, "\(String(describing: added))")
     let size1 = CopyCheck.Stamp(old)?.size, again = try await Metadata.update(old, [], addsChecksums: true)
     check("hash: not added twice", again.tags == with.tags && CopyCheck.Stamp(old)?.size == size1)
@@ -118,6 +128,6 @@ func checkStoredHashes(_ output: URL, source: URL, in folder: URL) async throws 
     // Replacing the tag does not leave the old one
     try TrackNames.edit(output) { $0 }
     let index = try MP4Index.read(FileHandle(forReadingFrom: output)).0
-    let changed = try Metadata.apply([.init(key: ContentHash.tag, value: two.text)], to: index)
-    check("hash: only one tag", changed.ranges(of: Data("REMUSE_HASH".utf8)).count == 1 && changed.range(of: Data(two.text.utf8)) != nil)
+    let changed = try Metadata.apply(two.changes, to: index)
+    check("hash: only one tag", changed.ranges(of: Data("REMUSE_HASH".utf8)).count == 1 && changed.ranges(of: Data("REMUSE_ID".utf8)).count == 1 && changed.range(of: Data(two.text.utf8)) != nil)
 }
