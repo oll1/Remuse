@@ -21,6 +21,12 @@ Get `Remuse.dmg` from the [latest release](https://github.com/oll1/Remuse/releas
 
 MakeMKV alone gives you files such as `title_t03.mkv`. You then have to find out which episode each one is, look up its title, rename it, sort it into a folder, convert it and add the details. Remuse does this for you:
 
+<p align="center">
+  <img src="docs/rip-view.png" width="700" alt="The Rip view with disc 2 of a series: three titles are recognized as episodes 4 to 6 and named, a combined title and an extra are left out">
+  <br>
+  <em>Disc 2 of a series (example data). Episodes 4 to 6 are recognized by their lengths. The "play all" title and the extra stay off.</em>
+</p>
+
 1. **Reads the disc** as soon as it is inserted and the Rip view is open.
 2. **Recognizes the series or movie** and the season from the name of the disc, and finds it on TMDB.
 3. **Selects the right titles:** all episodes, or the movie. Extras, duplicates and "play all" titles stay off.
