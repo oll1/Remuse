@@ -1,6 +1,10 @@
 # Runbook
 
-How to run, check and repair Remuse, and why it works the way it does. Features and options are in the [README](README.md).
+How to use, check and repair Remuse, and why it works the way it does. The [README](README.md) has a short overview of the features.
+
+- **Use:** [Rip a disc](#rip-a-disc) · [Convert a series](#convert-a-series) · [Wrong episode number](#a-file-seems-to-have-the-wrong-episode-number) · [Update existing MP4s](#update-existing-mp4s) · [Look into a file or compare two](#look-into-a-file-or-compare-two) · [Check a folder or library](#check-a-folder-or-a-whole-library)
+- **Maintain:** [Update or rebuild the app](#update-or-rebuild-the-app) · [Set up on a new Mac](#set-up-on-a-new-mac) · [Troubleshooting](#troubleshooting)
+- **Background:** [Decisions](#decisions) · [Open points](#open-points) · [Ideas for later](#ideas-for-later)
 
 ## What goes where
 
@@ -11,26 +15,93 @@ How to run, check and repair Remuse, and why it works the way it does. Features 
 
 ## Rip a disc
 
-1. Quit MakeMKV if it is open. Open Remuse, switch to the disc view (the disc icon at the top, or ⌘2) and insert the disc. Reading takes about half a minute.
-2. Check the type and choose the series or movie with the magnifying glass. The name on the disc is often not unique.
-3. For series, check the season and the first episode. The next disc of the same series continues with the next episode, but the season has to be set when it changes.
-4. Check the titles. Episodes, or the longest title for a movie, are already on. They are in the order of the disc's playlists, not in MakeMKV's, which is often backwards. Of several copies, the one with the most languages is on. The disc doesn't say which episode is which, so the app compares the lengths with TMDB. If other numbers fit clearly better, it suggests them; press **Use** to take them over.
-5. Choose the folder and whether to convert. Series and movies remember this separately: series are converted, movies stay MKV.
+For a series, this usually comes down to: insert the disc, check the list, press Rip. Remuse fills in the rest, if a TMDB key is saved in the settings.
+
+**What Remuse does by itself**
+
+| Step | Where it comes from |
+|---|---|
+| Series or movie, its name and the season | The name of the disc. The year comes from TMDB |
+| Which titles are episodes | Their lengths. Extras, duplicates and "play all" titles stay off. Of several copies, the one with the best English sound, then the most languages, is on |
+| Order of the episodes | The disc's playlists. MakeMKV's own order is often backwards |
+| Which episodes they are | The lengths are compared with all episodes of the season on TMDB |
+| Episode titles and file names | TMDB, for example `Show (2015) - S01E04 - Episode Title.mkv` in `Show (2015)/Season 01/` |
+| Description, date, genre, network and the optional poster | TMDB, added to the MP4 when converting |
+
+**Steps**
+
+1. Quit MakeMKV if it is open. Open Remuse, switch to the Rip view (the disc icon at the top, or ⌘2) and insert the disc. Reading usually takes about half a minute, with 4K discs a minute or more.
+2. Check the type and the series or movie. If TMDB has several with this name, choose the right one with the magnifying glass.
+3. For series, check the season. It is 1 when the name of the disc doesn't contain it.
+4. Look at the message above the titles (see below) and press **Use** if it suggests other episode numbers. A number can also be changed next to its title.
+5. Choose the folder and whether to convert. Series and movies remember this separately: at first, series are converted and movies stay MKV.
 6. Press Rip. Finished episodes are converted while the next one is ripped.
+
+**What the message about the lengths means**
+
+| Message | What to do |
+|---|---|
+| The lengths fit these episodes | Nothing, the numbers are very likely right |
+| The lengths fit episodes 4–6 better | Press **Use**. Typical for disc 2 and later, when the first disc wasn't ripped just before |
+| The lengths fit this order better | Press **Use**. The disc has the episodes in another order |
+| Some episodes are too similar in length | Check the numbers yourself, for example with the list on the disc's case |
+| The lengths do not fit these episodes | Usually the wrong season or series, or a double episode. A title in orange is the one that doesn't fit |
+| TMDB does not have the lengths | Check the numbers yourself |
+
+The suggestion is not always right. If in doubt, play the start of the first ripped episode before you go on.
+
+**The next disc of the same series** continues after the last ripped episode, as long as Remuse stays open. When the name of the disc has another season, it starts there with episode 1. Otherwise, change the season yourself.
+
+**Good to know**
 
 - A rip contains the best English audio track. Turn on other languages under Audio, such as "Also rip German", to add their best track. They then also end up in the MP4, and the choice is kept for the next discs. Commentary in another format and the simple versions of a lossless track are left out. Without English audio, the choice made in MakeMKV's settings applies.
 - Video and subtitles are chosen as set in MakeMKV.
 - Titles under 2 minutes are not shown. Only one drive is used at a time.
+- The length of each ripped file is checked. If it is incomplete, it is marked and not converted.
 - MKVs are never overwritten, and only deleted after converting if that is turned on in the settings. A Blu-ray episode takes about 13 GB, plus the MP4.
+
+## Convert a series
+
+1. If the files are on a network drive, connect it in Finder first.
+2. Open `App/build/Remuse.app` and drop in the files or the season folder.
+3. Set up the first episode. Names like `Show (2015) - S01E02 - Episode Title.mkv` fill in the fields. For raw MakeMKV files, use "Continue Series" to number the episodes below.
+4. Check the audio track, the subtitles and the output folder. For a second language, turn on "Also include" for its track; "Use for All Files" chooses the same languages in the rest of the queue. "Save in the same folder as the original" and "Sort into series and season folders" apply to all files.
+5. New series or unusual disc: turn on "Only convert the first 60 seconds (test)" and play the result on the device you watch on.
+6. Press Start.
+7. Look for "Video and audio are bit-identical to the original". The check doesn't cover subtitles, so play a few places with subtitles on before deleting any MKV.
+
+**Remove originals automatically:** turn on "Remove the original after converting" in the settings. It is off by default and also applies to ripped MKVs that are converted. An original is only removed when video and audio are bit-identical and the MP4 is in its folder, so not after a test, with "Keep Dolby Vision", or after a 7.1 mixdown or E-AC-3 without the original track. It goes to the Trash, which has to be emptied to free the space. Most network drives have no Trash, so there it is deleted at once and can't be restored. Other audio and subtitle tracks are lost with it.
+
+**Check copies completely:** turn on "Check all of each copy on other drives" in the settings. It is off by default. When all files are converted, Remuse reads each MP4 back from the NAS or USB disk and compares all of it. At 110 MB/s, that takes about 1.5 minutes for 10 GB, so it suits a long queue overnight. Stop pauses it and Start continues it. Checks that are still waiting are dropped when you quit or clear the queue. With "Remove the original after converting", the original is only removed after this check.
+
+**Disk space:** the output folder needs about the size of the source file. For files on a slow drive (NAS, USB hard disk), the Mac needs up to twice that size plus 5 GB free, because the original and the MP4 are kept there while converting. With less space, the app works directly on the other drive, which is slower.
+
+## A file seems to have the wrong episode number
+
+The queue says "The length fits episode 2 better" when TMDB has a clearly better match. It is only a hint: press Play and watch the start. "Use 2" sets the number and gets the title, description and date of that episode. A finished MP4 is then updated with Start, and "Rename" gives it the matching name.
+
+## Update existing MP4s
+
+Adds missing details and repairs two faults of MP4s made before December 25, 2026: the ALAC track is still called "DTS-HD MA 5.1", and with subtitles, the chapters are missing or at the wrong time.
+
+1. Drop the MP4s into the app, or a whole series or library folder. Subfolders are included. MKVs in the folder are added too, to be converted. If their MP4 already exists, they show "Already converted" and are left out, unless "Replace existing files" is on.
+2. "Only update this file" is on for MP4s. "Changes" lists what will be done. Files that are complete show "Nothing to update" and are left alone.
+3. To correct a detail, edit it in its field. Emptying a field removes it from the file.
+4. Press Start. This changes the files directly. Try one file and play it before updating a whole library.
+
+- Existing details are kept unless you edit them. One exception: if only the year in the file name differs, the file name wins. Missing ones come from TMDB.
+- Movies without a year are not looked up, because a private video could have the same name. They still get a title and type, so don't drop folders with private videos.
+- Chapters are restored from the second chapter list in the MP4, so the MKV isn't needed.
+- Subtitles that come far too early after a gap of more than 35 minutes can't be repaired this way: convert the MKV again.
+- Every update of details or chapters adds a new index to the file, about 1 MB for an episode and 5 MB for a long 4K movie.
 
 ## Look into a file or compare two
 
 1. Switch to the Info view (the "i" at the top, or ⌘3) and drop in one or two files. Or press "Compare" on a converted file, or right-click any file in the queue and choose "Show Info".
 2. Differences have an orange background and a ≠ sign. The filter button at the top hides everything else.
 3. For Dolby Vision, "Measure Dolby Vision Layers" shows the size of the second layer, the Dolby data and the picture. The whole file is read: less than a minute for 20 GB from the internal disk, longer from a network drive.
-
 4. "Compare Every Frame" reads both files completely and says for the picture and each audio track whether it is bit-identical, an exact 5.1 mix, or has no identical track. Files that were compressed again are always different. A 4K episode of 53 minutes takes a few minutes. Dolby Vision is not compared.
-5. "Picture" at the top shows one frame of each file. If a scene starts earlier or later in the right file, move it with the buttons next to "Right file" until "Identical frame" appears or the pictures match. The detail of the FEL layer is not visible, because ffmpeg can't show it. "Save Picture…" saves the view as a PNG, with the split and the zoom, in the full size of the video and with the names of the files above it. HDR is converted to normal colors, so bright parts look different from the video.
+5. "Picture" at the top shows one frame of each file. If a scene starts earlier or later in the right file, move it with the buttons next to "Right file" until "Identical frame" appears or the pictures match. The detail of the FEL layer is not visible, because ffmpeg can't show it. "Save Picture…" saves the view as a PNG, with the split and the zoom, in the full size of the video and with the names of the files above and the time of each side below it. HDR is converted to normal colors, so bright parts look different from the video.
 6. Points with a wrench under "Worth a look" can be repaired: "Fix in the Queue" opens the MP4 there, and Start updates it without converting again.
 
 - An MKV and its MP4 always differ in some points, such as the container and the names of the tracks. "Size of the picture" should be the same. It is only a size: use "Compare Every Frame" for certainty.
@@ -59,41 +130,6 @@ The "…" menu at the top works on the whole list:
 
 The first check only remembers the files. From then on, a file with other content but the same size and date is reported as damaged. Then restore it from a backup or convert it again. The checksums are only on this Mac, in `~/Library/Application Support/Remuse/Checksums.json`. If your NAS uses Btrfs or ZFS, its own "scrub" does the same without the network.
 
-## A file seems to have the wrong episode number
-
-The queue says "The length fits episode 2 better" when TMDB has a clearly better match. It is only a hint: press Play and watch the start. "Use 2" sets the number and gets the title, description and date of that episode. A finished MP4 is then updated with Start, and "Rename" gives it the matching name.
-
-## Convert a series
-
-1. If the files are on a network drive, connect it in Finder first.
-2. Open `App/build/Remuse.app` and drop in the files or the season folder.
-3. Set up the first episode. Names like `Show (2015) - S01E02 - Episode Title.mkv` fill in the fields. For raw MakeMKV files, use "Continue Series" to number the episodes below.
-4. Check the audio track, the subtitles and the output folder. For a second language, turn on "Also include" for its track; "Use for All Files" chooses the same languages in the rest of the queue. "Save in the same folder as the original" and "Sort into series and season folders" apply to all files.
-5. New series or unusual disc: turn on "Only convert the first 60 seconds (test)" and play the result on the device you watch on.
-6. Press Start.
-7. Look for "Video and audio are bit-identical to the original". The check doesn't cover subtitles, so play a few places with subtitles on before deleting any MKV.
-
-**Remove originals automatically:** turn on "Remove the original after converting" in the settings. It is off by default and also applies to ripped MKVs that are converted. An original is only removed when video and audio are bit-identical and the MP4 is in its folder, so not after a test, with "Keep Dolby Vision", or after a 7.1 mixdown or E-AC-3 without the original track. It goes to the Trash, which has to be emptied to free the space. Most network drives have no Trash, so there it is deleted at once and can't be restored. Other audio and subtitle tracks are lost with it.
-
-**Check copies completely:** turn on "Check all of each copy on other drives" in the settings. It is off by default. When all files are converted, Remuse reads each MP4 back from the NAS or USB disk and compares all of it. At 110 MB/s, that takes about 1.5 minutes for 10 GB, so it suits a long queue overnight. Stop pauses it and Start continues it. Checks that are still waiting are dropped when you quit or clear the queue. With "Remove the original after converting", the original is only removed after this check.
-
-**Disk space:** the output folder needs about the size of the source file. For files on a slow drive (NAS, USB hard disk), the Mac needs up to twice that size plus 5 GB free, because the original and the MP4 are kept there while converting. With less space, the app works directly on the other drive, which is slower.
-
-## Update existing MP4s
-
-Adds missing details and repairs two faults of MP4s made before December 25, 2026: the ALAC track is still called "DTS-HD MA 5.1", and with subtitles, the chapters are missing or at the wrong time.
-
-1. Drop the MP4s into the app, or a whole series or library folder. Subfolders are included. MKVs in the folder are added too, to be converted. If their MP4 already exists, they show "Already converted" and are left out, unless "Replace existing files" is on.
-2. "Only update this file" is on for MP4s. "Changes" lists what will be done. Files that are complete show "Nothing to update" and are left alone.
-3. To correct a detail, edit it in its field. Emptying a field removes it from the file.
-4. Press Start. This changes the files directly. Try one file and play it before updating a whole library.
-
-- Existing details are kept unless you edit them. One exception: if only the year in the file name differs, the file name wins. Missing ones come from TMDB.
-- Movies without a year are not looked up, because a private video could have the same name. They still get a title and type, so don't drop folders with private videos.
-- Chapters are restored from the second chapter list in the MP4, so the MKV isn't needed.
-- Subtitles that come far too early after a gap of more than 35 minutes can't be repaired this way: convert the MKV again.
-- Every update of details or chapters adds a new index to the file, about 1 MB for an episode and 5 MB for a long 4K movie.
-
 ## Update or rebuild the app
 
 Quit the app and let running conversions finish first; the build replaces the app.
@@ -119,7 +155,7 @@ After a change, commit and push to `main`.
 
 ## Set up on a new Mac
 
-1. Install the [requirements](README.md#requirements).
+1. Install the [requirements](README.md#download).
 2. Clone the repository and build the app as above, or install the signed app from the [latest release](https://github.com/oll1/Remuse/releases/latest).
 3. Set the output folder again. With the signed app and iCloud Keychain, the TMDB key is already there; otherwise enter it again.
 
@@ -175,6 +211,8 @@ Check what is listed before deleting it.
 
 - *"MakeMKV could not read the disc":* the text below comes from MakeMKV. If it mentions the key or an old version, open MakeMKV and enter the current key or update it.
 - *The disc isn't noticed:* check whether it appears in Finder, and whether "Read discs automatically in the Rip view" is on in the settings.
+- *The series isn't recognized:* the name on the disc may be shortened or not unique. Type the name or use the magnifying glass. The episodes are then looked up again.
+- *No episode titles or no message about the lengths:* check the TMDB key in the settings, then the series and the season.
 - *An "(unfinished rip)" folder is left:* the Mac was switched off during a rip. Ripping the same title again removes it, or delete it.
 - *Two English tracks in a rip:* they have the same format and number of channels, so MakeMKV can't separate them. The converter picks the one that isn't marked as commentary.
 
@@ -207,7 +245,7 @@ Check what is listed before deleting it.
 | Video is always copied | No quality loss, and HDR10 is kept |
 | HEVC is tagged `hvc1` | Apple's player doesn't play `hev1`. H.264 is not affected |
 | Files with VC-1 are skipped, not compressed again | macOS, iPhone and Apple TV have no VC-1 decoder, so a copy can't play. Converting to H.264 worked in a test, but took about 3 hours for a 2-hour film on the Intel MacBook (estimated from 17 frames per second) and isn't lossless |
-| Dolby Vision is recognized and saved as its normal picture, usually HDR10. Profile 5 is skipped | On a disc (profile 7), Dolby Vision lies on top of a full HDR10 picture. Apple devices don't support profile 7. ffmpeg writes no Dolby Vision mark into the MP4, so players use the HDR10 picture. Profile 5 has no such picture |
+| Without "Keep Dolby Vision", Dolby Vision is saved as its normal picture, usually HDR10. Profile 5 is always skipped | On a disc (profile 7), Dolby Vision lies on top of a full HDR10 picture. Apple devices don't support profile 7. ffmpeg writes no Dolby Vision mark into the MP4, so players use the HDR10 picture. Profile 5 has no such picture |
 | Sizes of the audio formats are shown before converting | The size of ALAC depends on the sound, so 30 pieces of 2 seconds are encoded when a file is shown. With a 64-minute episode the estimate was 0.5 % off after 1.4 seconds. ALAC 5.1 (1.7 GB) was bigger than the original Atmos 7.1 track (1.5 GB) |
 | "Keep Dolby Vision" turns profile 7 into 8.1, on by default | Uses the bundled `dovi_tool` (MIT license, about 6 MB). ffmpeg writes the MP4 without the second picture layer, then the Dolby data of each frame is replaced in place. Converting the raw video as a whole lost the frame order and the Dolby Vision mark. The HDR10 picture stays bit-identical. The second layer is lost, so the original is never removed automatically |
 | FEL or MEL is read from one second in five places | Takes less than a second. If any place has FEL, the whole disc counts as FEL. Without the second layer, an MP4 can be as small as the MKV although it has an extra ALAC track: in one episode the FEL layer took 1,330 MB and ALAC 1,332 MB |
@@ -225,46 +263,66 @@ Check what is listed before deleting it.
 | Time units are set by hand (`-movie_timescale`, `-time_base:s`) | With subtitles, ffmpeg's own choice is so fine that chapters after about 6 minutes and subtitles after a 35-minute gap got wrong times |
 | The final file name only appears once the file is complete | A cancelled run leaves no broken MP4 and doesn't damage an existing one |
 
-### Project
+### Discs
 
 | Decision | Why |
 |---|---|
-| HD/4K flag. Date, genre and network from TMDB | Useful for sorting and browsing. Only the first genre is used, so files are grouped cleanly |
-| Track names are written to three fields | ffmpeg only fills `name`, which many players ignore, so both English tracks were called "eng". Apple's players use `titl`, players based on ffmpeg use `©nam`. ffmpeg first writes a long comment as a placeholder, so the index has room for the names and stays at the start of the file |
-| Audio names in existing MP4s are changed in place | Rewriting a 5 GB file on a network drive for one name is slow and riskier. If the new name doesn't fit, the wrong one is removed |
-| Details and chapters of finished MP4s are changed by adding a new index at the end | Nothing has to be rewritten, and the file works at any moment. The index is then no longer at the start, which only matters for simple web streaming |
-| The title of an episode is only the episode title. Without one, it is `Show - S01E02` | Apple's TV app shows the series and number above it, so they were there twice. The file name keeps everything |
-| Posters from TMDB are optional and off at first | They were tried and not wanted at first. Episodes get the poster of the series. A picture that is already in an MP4 is never replaced. When the poster can't be loaded, the file is converted without it |
-| ffmpeg and MakeMKV are not included in the app | MakeMKV is proprietary and needs its own updates and key. ffmpeg stays current with Homebrew. Including ffmpeg only makes sense if others should use the app without Homebrew |
 | MakeMKV gets its own profile for every rip | It can't be told a track number, so the app leaves out the other formats. MakeMKV's own settings are not changed |
 | MakeMKV reads the title list with a buffer of 128 MB | Measured with a 4K disc: 149 to 239 seconds with 1 MB, 63 with 128 MB, 62 with 1024 MB. For ripping, MakeMKV chooses the buffer itself: 1024 MB was not faster, because the drive is the limit (17.5 MB/s) |
 | Titles are sorted by playlist number, or by the number of the video file when there are episodes without a playlist | MakeMKV listed the episodes of some series backwards, so they got the wrong numbers. DVDs have no such numbers and keep MakeMKV's order |
 | Of copies with the same video, the one with the best English sound, then the most languages and subtitles, is preselected | Some discs have every episode twice as a playlist, once with English sound only |
 | MakeMKV is stopped after 3 minutes without a sign of life | It once hung for an hour while listing the drives |
-| Convert, Rip and Info are separate views, Convert comes first | The disc is only read when the Rip view is open. A read or rip that was started goes on when you switch back |
+| Nothing is ripped without pressing Rip | Opening the Rip view only reads the titles |
+
+### Episodes and details from TMDB
+
+| Decision | Why |
+|---|---|
+| Episode numbers from the lengths are only suggested | TMDB has whole minutes entered by volunteers, and a wrong number would end up in the file name. Titles that all fit to the minute decide. Otherwise the app compares the differences between episodes, so entries that are all off by the same amount still work. It says so when episodes are too similar |
+| A file with the number of another episode is only marked, also when it is a finished MP4 | A wrong number in a file name is rarer than on a disc, so the check is stricter: the length has to be more than 3 minutes off, and another episode has to fit within 1.5. With three or more files, it takes into account that TMDB can be off by the same amount for the whole season. Nothing is shown when more than three episodes would fit |
+| TMDB is always asked for the whole season, also for a single episode | It is one request either way, and the lengths of the other episodes show whether the number is right. The answer is kept until the queue is cleared or the app quits, not on disk, because titles and descriptions are often added later |
+| Title suggestions from TMDB, not IMDb | TMDB offers a free API key |
+| HD/4K flag. Date, genre and network from TMDB | Useful for sorting and browsing. Only the first genre is used, so files are grouped cleanly |
+| The title of an episode is only the episode title. Without one, it is `Show - S01E02` | Apple's TV app shows the series and number above it, so they were there twice. The file name keeps everything |
+| Posters from TMDB are optional and off at first | They were tried and not wanted at first. Episodes get the poster of the series. A picture that is already in an MP4 is never replaced. When the poster can't be loaded, the file is converted without it |
+| No cast, director or age rating | Apple stores them in a special format that needs an extra tool |
+
+### Updating finished MP4s
+
+| Decision | Why |
+|---|---|
+| Track names are written to three fields | ffmpeg only fills `name`, which many players ignore, so both English tracks were called "eng". Apple's players use `titl`, players based on ffmpeg use `©nam`. ffmpeg first writes a long comment as a placeholder, so the index has room for the names and stays at the start of the file |
+| Audio names in existing MP4s are changed in place | Rewriting a 5 GB file on a network drive for one name is slow and riskier. If the new name doesn't fit, the wrong one is removed |
+| Details and chapters of finished MP4s are changed by adding a new index at the end | Nothing has to be rewritten, and the file works at any moment. The index is then no longer at the start, which only matters for simple web streaming |
+
+### Info view and library
+
+| Decision | Why |
+|---|---|
 | The Info view matches tracks by language and content, not by their number | The MP4 can have them in another order. Full subtitles are never put next to signs. A missing track counts as one difference |
 | Playing on Apple devices gives no points | Otherwise a worse file could win only because it plays everywhere |
 | Bits per pixel count up to 0.2 in HEVC | More hardly helps, and the MP4 should not lose points for the missing second layer. H.264 needs about 1.7 times as much |
 | macOS converts the colors of frames, not ffmpeg | ffmpeg from Homebrew has no filter that shows HDR correctly |
 | The layers are only measured on request | The size of the second layer is stored nowhere, so all of the file has to be read |
-| Nothing is ripped without pressing Rip | Opening the Rip view only reads the titles |
-| No cast, director or age rating | Apple stores them in a special format that needs an extra tool |
-| Touch Bar only while the app is in front | macOS has no official way to show it over other apps |
-| The queue is not kept after quitting | Not needed |
-| TMDB is always asked for the whole season, also for a single episode | It is one request either way, and the lengths of the other episodes show whether the number is right. The answer is kept until the queue is cleared or the app quits, not on disk, because titles and descriptions are often added later |
-| A file with the number of another episode is only marked, also when it is a finished MP4 | A wrong number in a file name is rarer than on a disc, so the check is stricter: the length has to be more than 3 minutes off, and another episode has to fit within 1.5. With three or more files, it takes into account that TMDB can be off by the same amount for the whole season. Nothing is shown when more than three episodes would fit |
 | Missing episodes are only listed for seasons that are in the folder, and for seasons between them | Someone may only want to keep some of the seasons. Specials (season 0) and episodes that were not broadcast yet are never missing |
+| Copies are files with the same series and episode, or the same film and year | Up to 3 points apart they count as equal, like in the comparison. The app never deletes a copy |
 | The damage check has a quick and a full version | No checksum can say anything about bytes that were not read. Samples are enough for files that were cut off, only reading everything finds single wrong bits |
 | A file with another date is "edited", not damaged | Updating the details of an MP4 also changes its content. Damage on a drive does not change the date |
-| Copies are files with the same series and episode, or the same film and year | Up to 3 points apart they count as equal, like in the comparison. The app never deletes a copy |
-| Episode numbers from the lengths are only suggested | TMDB has whole minutes entered by volunteers, and a wrong number would end up in the file name. Titles that all fit to the minute decide. Otherwise the app compares the differences between episodes, so entries that are all off by the same amount still work. It says so when episodes are too similar |
-| Title suggestions from TMDB, not IMDb | TMDB offers a free API key |
+
+### App and releases
+
+| Decision | Why |
+|---|---|
+| Convert, Rip and Info are separate views, Convert comes first | The disc is only read when the Rip view is open. A read or rip that was started goes on when you switch back |
+| ffmpeg and MakeMKV are not included in the app | MakeMKV is proprietary and needs its own updates and key. ffmpeg stays current with Homebrew. Including ffmpeg only makes sense if others should use the app without Homebrew |
+| Touch Bar only while the app is in front | macOS has no official way to show it over other apps |
+| The queue is not kept after quitting | Not needed |
+| The window has no title | Like most Mac apps. The name is still in the menu bar and the Window menu |
 | `CoreCheck` instead of XCTest | XCTest needs the full Xcode |
 | Releases are compared by the date of their commit | Versions contain a commit and can't be sorted. `build.sh` writes the date into the app |
 | The app only tells about new versions and doesn't install them | Replacing itself would need more code or an extra framework |
-| The window has no title | Like most Mac apps. The name is still in the menu bar and the Window menu |
-| The old name RemuxToMp4 is only left in `OldName.swift` and `build.sh` | The app moves its data folder and TMDB key to the new name and copies the settings when it is first opened. `build.sh` removes the old app. |
 | The app is signed with Developer ID when `build.sh` finds the profile and certificate, otherwise for this Mac only | iCloud Keychain needs the profile. Without a developer account the app still works, but each Mac has its own TMDB key |
+| The old name RemuxToMp4 is only left in `OldName.swift` and `build.sh` | The app moves its data folder and TMDB key to the new name and copies the settings when it is first opened. `build.sh` removes the old app. |
 
 ## Open points
 
