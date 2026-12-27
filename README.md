@@ -52,6 +52,12 @@ Good to know:
 
 Drop in MKV files or a folder, check the title and tracks, and press Start.
 
+<p align="center">
+  <img src="docs/convert-view.png" width="800" alt="The Convert view with three episodes: one is finished and bit-identical, one is being written, one is waiting">
+  <br>
+  <em>Three episodes in the queue (example data). The first one is finished and checked. Its details come from TMDB.</em>
+</p>
+
 ### What happens to the file
 
 - **Video** is copied untouched (H.264 and HEVC), including HDR10. Dolby Vision from discs is converted to profile 8.1, which Apple devices support.
@@ -74,6 +80,12 @@ Drop in MKV files or a folder, check the title and tracks, and press Start.
 Progress is shown on the Dock icon and the Touch Bar.
 
 ## Look into files
+
+<p align="center">
+  <img src="docs/info-view.png" width="800" alt="The Info view comparing two files of the same episode, with a verdict, quality scores and marked differences">
+  <br>
+  <em>The same episode from a disc and from the web (example data). The score says which one to keep, and why.</em>
+</p>
 
 **One file:** video, HDR type, Dolby Vision layers, audio, subtitles and chapters, a quality score from 0 to 100, signs of re-encoding, and whether it plays on Apple devices. "Worth a look" lists what is missing or odd, and Remuse can repair some of it.
 
