@@ -45,7 +45,7 @@ Drop in MKV files or a folder (subfolders are included), check the title and tra
 - **Full check of copies:** optional. Reads MP4s back from a NAS or USB disk after the queue is finished and compares all of them.
 - **New versions:** the app tells you when there is a newer release on GitHub.
 - **Quality check:** every MP4 is compared with the original. "Bit-identical" means the video and the audio are exactly the same.
-- **Update finished MP4s:** adds missing details (description, date, genre and more), corrects wrong audio names and broken chapters, and makes the names of the tracks visible in more players. Add the MP4s or a folder and press Start. Video, audio and subtitles are not changed, so it only takes a moment.
+- **Update finished MP4s:** adds missing details (description, date, genre and more), corrects wrong audio names and broken chapters, shortens the title of episodes to the episode title, and makes the names of the tracks visible in more players. Add the MP4s or a folder and press Start. Video, audio and subtitles are not changed, so it only takes a moment.
 - Files on other drives, such as a NAS or USB disk: the app measures the speed first. Below 500 MB/s, the original is copied to the Mac if its subtitles have to be read, and the MP4 is created and checked on the Mac, then copied. Faster drives are used directly.
 
 Checks for the conversion code: `cd App && swift run CoreCheck`

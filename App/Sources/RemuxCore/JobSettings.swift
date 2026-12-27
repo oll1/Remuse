@@ -52,7 +52,7 @@ public struct JobSettings: Sendable, Equatable {
     }
 
     var tags: [String] {
-        let title = "title=" + parts.joined(separator: " - ")
+        let title = "title=" + (kind == .tvShow && !trimmed(episodeTitle).isEmpty ? trimmed(episodeTitle) : parts.joined(separator: " - "))
         if kind == .movie { return [title, "media_type=9"] + detailTags }
         return [title, "show=\(trimmed(series))", "season_number=\(season)", "episode_sort=\(episode)", "episode_id=\(episodeID)", "media_type=10"] + detailTags
     }

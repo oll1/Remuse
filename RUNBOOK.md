@@ -192,6 +192,7 @@ Check what is listed before deleting it.
 | Track names are written to three fields | ffmpeg only fills `name`, which many players ignore, so both English tracks were called "eng". Apple's players use `titl`, players based on ffmpeg use `©nam`. ffmpeg first writes a long comment as a placeholder, so the index has room for the names and stays at the start of the file |
 | Audio names in existing MP4s are changed in place | Rewriting a 5 GB file on a network drive for one name is slow and riskier. If the new name doesn't fit, the wrong one is removed |
 | Details and chapters of finished MP4s are changed by adding a new index at the end | Nothing has to be rewritten, and the file works at any moment. The index is then no longer at the start, which only matters for simple web streaming |
+| The title of an episode is only the episode title. Without one, it is `Show - S01E02` | Apple's TV app shows the series and number above it, so they were there twice. The file name keeps everything |
 | Descriptions from TMDB, but no posters | Posters were tried and not wanted |
 | ffmpeg and MakeMKV are not included in the app | MakeMKV is proprietary and needs its own updates and key. ffmpeg stays current with Homebrew. Including ffmpeg only makes sense if others should use the app without Homebrew |
 | MakeMKV gets its own profile for every rip | It can't be told a track number, so the app leaves out the other formats. MakeMKV's own settings are not changed |

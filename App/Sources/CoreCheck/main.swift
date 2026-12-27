@@ -56,7 +56,7 @@ var tv = JobSettings()
 tv.kind = .tvShow; tv.series = "A: B?"; tv.season = 0; tv.episode = 3
 check("TV file name", tv.fileName == "A B - S00E03.mp4", tv.fileName)
 tv.episodeTitle = "What/If"
-check("TV tags", tv.tags[0] == "title=A: B? - S00E03 - What/If" && tv.fileName == "A B - S00E03 - WhatIf.mp4", tv.fileName)
+check("TV tags", tv.tags[0] == "title=What/If" && tv.fileName == "A B - S00E03 - WhatIf.mp4", tv.fileName)
 check("title required", JobSettings().problem != nil)
 
 // MARK: Files of a folder
@@ -1047,7 +1047,7 @@ do {
         let edits = Metadata.changes(for: info, settings: e, base: stored)
         check("\(label): only edits", Set(edits.map(\.key)) == ["title", "genre", "description", "synopsis"], "\(edits.map(\.key))")
         info = try await Metadata.update(u, edits)
-        check("\(label): edited", info.tags["title"] == "Show (2015) - S01E02 - New" && info.tags["genre"] == nil && info.tags["synopsis"] == "Short" && info.tags["network"] == "AT-X", "\(info.tags)")
+        check("\(label): edited", info.tags["title"] == "New" && Metadata.settings(of: info).episodeTitle == "New" && info.tags["genre"] == nil && info.tags["synopsis"] == "Short" && info.tags["network"] == "AT-X", "\(info.tags)")
         check("\(label): still unchanged", try await hash(u) == before)
     }
 
@@ -1076,7 +1076,11 @@ do {
         return (s, Metadata.changes(for: i, settings: s, base: stored).filter { tags[$0.key] != nil }.map { "\($0.key)=\($0.value)" }.sorted())
     }
     let devil = corrected("The Testament of Sister New Devil (2015) - S01E10 - Plaintive Betrayal", ["show": "The Testament of Sister New Devil (2025)", "title": "The Testament of Sister New Devil (2025) - S01E10 - Plaintive Betrayal", "media_type": "10", "season_number": "1", "episode_sort": "10"])
-    check("year from the file name", devil.0.series == "The Testament of Sister New Devil (2015)" && devil.0.episodeTitle == "Plaintive Betrayal" && devil.1 == ["show=The Testament of Sister New Devil (2015)", "title=The Testament of Sister New Devil (2015) - S01E10 - Plaintive Betrayal"], "\(devil)")
+    check("year from the file name", devil.0.series == "The Testament of Sister New Devil (2015)" && devil.0.episodeTitle == "Plaintive Betrayal" && devil.1 == ["show=The Testament of Sister New Devil (2015)", "title=Plaintive Betrayal"], "\(devil)")
+    let long = ["show": "Show", "title": "Show - S01E02 - Pilot", "media_type": "10", "season_number": "1", "episode_sort": "2"]
+    check("long title is shortened", corrected("Show - S01E02 - Pilot", long).1 == ["title=Pilot"], "\(corrected("Show - S01E02 - Pilot", long).1)")
+    check("short title is kept", corrected("Show - S01E02 - Pilot", long.merging(["title": "Pilot"]) { $1 }).1.isEmpty)
+    check("number stays without an episode title", corrected("Show - S01E02", long.merging(["title": "Show - S01E02"]) { $1 }).1.isEmpty)
     check("movie year from the file name", corrected("Film A (2001)", ["title": "Film: A (2011)", "media_type": "9"]).1 == ["title=Film: A (2001)"])
     check("other names are kept", corrected("English (2015) - S01E01", ["show": "Nihongo (2014)", "media_type": "10"]).1.isEmpty && corrected("Show (2015) - S01E01", ["show": "Show", "media_type": "10"]).1.isEmpty)
     check("nothing missing", Metadata.changes(for: tagged, settings: m, base: m).isEmpty, "\(Metadata.changes(for: tagged, settings: m, base: m))")

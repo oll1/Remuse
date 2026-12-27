@@ -41,7 +41,7 @@ public enum Metadata {
             if !tag("show").isEmpty { s.series = tag("show") }
             s.season = Int(tag("season_number")) ?? s.season
             s.episode = Int(tag("episode_sort")) ?? s.episode
-            // "Show - S01E02 - Episode Title", or only the title of the episode
+            // "Show - S01E02 - Episode Title" from older versions, or only the title of the episode
             let start = "\(s.series) - \(s.episodeID)"
             if title.hasPrefix(start + " - ") { s.episodeTitle = String(title.dropFirst(start.count + 3)) }
             else if !title.isEmpty, title != start { s.episodeTitle = title }
@@ -83,6 +83,8 @@ public enum Metadata {
         let new = values(settings), old = Dictionary(uniqueKeysWithValues: values(base).map { ($0.key, $0.value) })
         func has(_ key: String) -> Bool { !(info.tags[key] ?? "").isEmpty }
         var changes = new.filter { key, value in
+            // Until December 2026, the title was "Show - S01E02 - Episode Title". Apple's TV app shows the series and number anyway.
+            if key == "title", settings.kind == .tvShow, info.tags[key]?.hasPrefix("\(base.series) - \(base.episodeID) - ") == true { return true }
             // One of the two descriptions is enough
             if ["description", "synopsis"].contains(key), has("description") || has("synopsis") { return settings.description != base.description }
             return has(key) ? value != old[key] : true
