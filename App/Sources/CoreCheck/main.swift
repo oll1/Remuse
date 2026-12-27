@@ -716,8 +716,9 @@ do {
     func dolby(_ profile: Int, _ second: Int, _ fits: Int) -> String {
         #""side_data_list":[{"side_data_type":"DOVI configuration record","dv_profile":\#(profile),"dv_level":6,"rpu_present_flag":1,"el_present_flag":\#(second),"bl_present_flag":1,"dv_bl_signal_compatibility_id":\#(fits)}]"#
     }
-    func report(_ streams: [String], _ format: String, frame: String = "") throws -> FileReport {
-        let json = #"{"streams":[\#(streams.joined(separator: ","))],"chapters":[{"start_time":"0.0","tags":{"title":"One"}},{"start_time":"62.5"}],"format":{"duration":"100.0",\#(format)}}"#
+    func report(_ streams: [String], _ format: String = #""format_name":"mp4""#, frame: String = "", long: Bool = false) throws -> FileReport {
+        let streams = streams.isEmpty ? [#"{"codec_type":"video","codec_name":"hevc"}"#] : streams
+        let json = #"{"streams":[\#(streams.joined(separator: ","))],"chapters":[{"start_time":"0.0","tags":{"title":"One"}},{"start_time":"62.5"}],"format":{"duration":"\#(long ? 200.0 : 100.0)",\#(format)}}"#
         return try FileReport.parse(Data(json.utf8), frame: Data(frame.utf8), bytes: 2_000_000_000, url: file("a.mkv"))
     }
     func value(_ s: [FileReport.Section], _ title: String, _ label: String, right: Bool = false) -> String? {
@@ -739,7 +740,7 @@ do {
         #"{"codec_type":"subtitle","codec_name":"mov_text","disposition":{"forced":1},"tags":{"language":"eng"}}"#,
     ], #""format_name":"mov,mp4,m4a","tags":{"title":"Two","media_type":"10","description":"D","synopsis":"D"}"#)
     let one = FileReport.sections(disc, nil)
-    check("one file has no differences", !one.flatMap(\.lines).contains(where: \.isDifferent) && one.map(\.title) == ["General", "Video", "Dolby Vision", "Audio 1", "Audio 2", "Subtitles 1", "Subtitles 2", "Chapters"], "\(one.map(\.title))")
+    check("one file has no differences", !one.flatMap(\.lines).contains(where: \.isDifferent) && one.map(\.title) == ["Quality", "General", "Video", "Dolby Vision", "Audio 1", "Audio 2", "Subtitles 1", "Subtitles 2", "Chapters"], "\(one.map(\.title))")
     check("video", value(one, "Video", "Format") == "HEVC (H.265), Main 10, level 5.1" && value(one, "Video", "Bit rate") == "100.0 Mbit/s" && value(one, "Video", "Size") == "1.25 GB" && value(one, "Video", "Frame rate") == "23.976 per second", "\(one[1])")
     check("brightness", value(one, "Video", "Mastered on") == "0.0001 to 1,000 nits" && value(one, "Video", "Brightest pixel (MaxCLL)") == "927 nits", "\(one[1])")
     check("audio", value(one, "Audio 1", "Format") == "Dolby TrueHD with Atmos" && value(one, "Audio 1", "Channels") == "7.1" && value(one, "Audio 1", "Size") == "50.0 MB")
@@ -766,11 +767,50 @@ do {
     check("a missing track is one difference", missing?.lines.filter(\.isDifferent).map(\.label) == ["Track"] && missing?.onlyDifferences == missing, "\(both)")
     check("only differences", both.first { $0.title == "Video" }?.onlyDifferences?.lines.contains { $0.label == "Resolution" } == false && FileReport.sections(mp4, mp4).allSatisfy { $0.onlyDifferences == nil })
     let marked = both.first { $0.title == "Video" }?.lines.first { $0.label == "Resolution" }?.isDifferent
-    check("only differences are marked", marked == false && both[0].lines.first { $0.label == "Container" }?.isDifferent == true)
+    check("only differences are marked", marked == false && both.first { $0.title == "General" }?.lines.first { $0.label == "Container" }?.isDifferent == true)
     // Every row needs its own name, or values would be hidden
     check("no name twice in a section", both.allSatisfy { Set($0.lines.map(\.label)).count == $0.lines.count })
+
+    // The score. The numbers of the picture are measured, so both files have the same.
+    let half = FileReport.Measured(all: 1_240_000_000, picture: 1_240_000_000)
+    disc.measured = half
+    mp4.measured = half
+    let discScore = disc.score(false), mp4Score = mp4.score(false)
+    check("score of a disc", discScore.total == 100 && FileReport.Score.points(discScore.picture) == 60 && FileReport.Score.points(discScore.sound) == 30, "\(discScore)")
+    check("the MP4 only loses the FEL layer and the subtitles", mp4Score.total == 92, "\(mp4Score)")
+    let verdict = FileReport.verdict(disc, mp4)
+    check("verdict", ["The left file is better, with 100 to 92 points.", "The left file has the FEL layer and full English subtitles.", "Only the right file plays on Apple devices."].allSatisfy(verdict.contains) && FileReport.verdict(mp4, disc).contains("The right file is better"), verdict)
+    check("the same file twice", FileReport.verdict(mp4, mp4) == "Practically equal, with 92 and 92 points.", FileReport.verdict(mp4, mp4))
+    check("different lengths", FileReport.verdict(try report([], long: true), mp4).contains("lengths are different"))
+    let expected = 1_240_000_000.0 * 8 / (3840 * 2160 * 24000 / 1001 * 100)
+    check("bits per pixel", abs((disc.bitsPerPixel ?? 0) - expected) < 0.0001 && value(FileReport.sections(disc, nil), "Video", "Bits per pixel") == String(format: "%.2f", expected))
+    check("no score while reading", FileReport.sections(disc, mp4, withScore: false).first?.title == "General")
+    // Apple devices
+    func plays(_ codec: String, _ tag: String, _ audio: [String], format: String = "yuv420p", container: String = "mov,mp4") throws -> FileReport.Apple {
+        let video = #"{"codec_type":"video","codec_name":"\#(codec)","codec_tag_string":"\#(tag)","width":1920,"height":1080,"pix_fmt":"\#(format)"}"#
+        return try report([video] + audio.map { #"{"codec_type":"audio","codec_name":"\#($0)","channels":6}"# }, #""format_name":"\#(container)""#).apple
+    }
+    func isNo(_ a: FileReport.Apple) -> Bool { if case .no = a { true } else { false } }
+    func isPartly(_ a: FileReport.Apple) -> Bool { if case .partly = a { true } else { false } }
+    check("plays on Apple devices", try plays("hevc", "hvc1", ["alac"]) == .yes("") && plays("h264", "avc1", ["alac", "truehd"]) == .yes("without the track in Dolby TrueHD"))
+    check("doesn't play", try isNo(plays("hevc", "hev1", ["aac"])) && isNo(plays("h264", "avc1", ["aac"], format: "yuv420p10le")) && isNo(plays("vc1", "vc-1", ["aac"])) && isNo(plays("hevc", "", ["aac"], container: "matroska,webm")))
+    check("plays without sound", try isPartly(plays("hevc", "hvc1", ["dts", "truehd"])))
+    // DTS:X and HDR10+
+    check("DTS:X", FileReport.audioFormat("dts", "DTS-HD MA + DTS:X") == "DTS-HD MA with DTS:X" && FileReport.audioFormat("dts", "DTS-HD MA + DTS:X IMAX") == "DTS-HD MA with DTS:X IMAX")
+    let plus = try report(["{\(picture)\"index\":0}", #"{"codec_type":"audio","codec_name":"dts","profile":"DTS-HD MA + DTS:X","channels":8,"tags":{"language":"eng"}}"#], #""format_name":"matroska,webm""#, frame: #"{"frames":[{"side_data_list":[{"side_data_type":"HDR Dynamic Metadata SMPTE2094-40 (HDR10+)"}]}]}"#)
+    check("HDR10+", value(FileReport.sections(plus, nil), "Video", "HDR") == "HDR10+" && FileReport.Score.points(plus.score(false).sound) == 30)
+    // Marks of encoders
+    check("mark of x265", FileReport.encoder(in: Data("..Nx265 (build 224) - 4.4 options: rc=crf crf=20.5 qcomp=0.60".utf8), tag: "", program: "") == "x265, CRF 20.5")
+    check("mark with a bit rate", FileReport.encoder(in: Data("x264 - core 165 - options: rc=2pass bitrate=9000 ratetol=1.0".utf8), tag: "", program: "") == "x264, 9.0 Mbit/s")
+    check("tags of encoders", FileReport.encoder(in: Data(), tag: "Lavc63.24.100 hevc_videotoolbox", program: "") == "hevc_videotoolbox" && FileReport.encoder(in: Data(), tag: "", program: "HandBrake 1.9") == "HandBrake" && FileReport.encoder(in: Data(), tag: "HEVC Coding", program: "Lavf63") == nil)
+    func tagged(_ program: String) throws -> FileReport {
+        try FileReport.parse(Data(#"{"streams":[{"codec_type":"video","codec_name":"h264"}],"format":{"format_name":"mp4","tags":{"encoder":"\#(program)"}}}"#.utf8), start: Data("x264 - core 1 crf=16".utf8), bytes: 1, url: file("a.mp4"))
+    }
+    let ripped = try tagged("libmakemkv v2"), copy = try tagged("Lavf63")
+    check("a disc made with x264 is not re-encoded", value(FileReport.sections(ripped, copy), "Video", "Re-encoded", right: true)?.hasPrefix("No,") == true && value(FileReport.sections(copy, nil), "Video", "Re-encoded") == "Probably, with x264, CRF 16")
     let real = try await FileReport.read(source.url), same = FileReport.sections(real, real)
     check("a real file", value(same, "Video", "Resolution") != nil && !same.flatMap(\.lines).contains(where: \.isDifferent) && !real.canReadDolby, "\(same)")
+    check("the mark is found in a real file", real.picture.encoder?.hasPrefix("x26") == true, real.picture.encoder ?? "-")
     await fails("missing file", containing: "does not exist") { _ = try await FileReport.read(file("nothing.mkv")) }
 }
 

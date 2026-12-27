@@ -38,11 +38,15 @@ final class InfoModel {
 
     var sections: [FileReport.Section] {
         // While one file is read, nothing is marked as different
-        let all = FileReport.sections(files.first?.report, files.count > 1 ? files[1].report : nil)
+        let all = FileReport.sections(files.first?.report, files.count > 1 ? files[1].report : nil, withScore: !isReading)
         guard onlyDifferences, files.count > 1 else { return all }
         return all.compactMap(\.onlyDifferences)
     }
-    var differences: Int { files.count > 1 ? FileReport.sections(files[0].report, files[1].report).reduce(0) { $0 + $1.lines.count(where: \.isDifferent) } : 0 }
+    var differences: Int { files.count > 1 ? FileReport.sections(files[0].report, files[1].report, withScore: false).reduce(0) { $0 + $1.lines.count(where: \.isDifferent) } : 0 }
+    var verdict: String? {
+        guard files.count > 1, !isReading, let left = files[0].report, let right = files[1].report else { return nil }
+        return FileReport.verdict(left, right)
+    }
     var isReading: Bool { files.contains(where: \.isReading) }
     /// Files with layers that were not measured yet
     var toMeasure: [InfoFile] { files.filter { $0.report?.canReadDolby == true && $0.report?.measured == nil } }

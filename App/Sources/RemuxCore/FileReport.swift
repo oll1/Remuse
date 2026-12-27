@@ -6,7 +6,12 @@ public struct FileReport: Sendable {
         public let label: String, value: String
         init(_ label: String, _ value: String) { self.label = label; self.value = value }
     }
-    struct Track: Sendable { let language: String, format: String, channels: Int, isSigns: Bool, rows: [Row] }
+    struct Track: Sendable {
+        let language: String, format: String, channels: Int
+        /// Signs of subtitles, commentary of audio
+        let isSigns: Bool
+        let codec: String, profile: String, bytes: Int64?, rows: [Row]
+    }
 
     public let url: URL
     public let duration: Double
@@ -14,10 +19,23 @@ public struct FileReport: Sendable {
     let audio: [Track], subtitles: [Track]
     let dolby: Dolby?
     let width: Int, height: Int
+    let picture: Picture
     /// Read after the rest, because it takes a moment
     public var details: Details?
     /// Only on request, because all of the file is read
     public var measured: Measured?
+
+    /// What the score and the advice about Apple devices need
+    struct Picture: Sendable {
+        let codec: String, tag: String, depth: Int, hdr: String, frameRate: Double
+        /// All of the video track, and all of the file
+        let bytes: Int64?, fileBytes: Int64?
+        let isMP4: Bool
+        /// MakeMKV copies the video of a disc
+        let isFromMakeMKV: Bool
+        /// The program that compressed the video, such as "x265, CRF 18". Nil when it left no mark.
+        let encoder: String?
+    }
 
     struct Dolby: Sendable { let profile: Int, compatibility: Int, level: Int, hasPicture: Bool, hasSecondLayer: Bool, hasData: Bool, isHEVC: Bool }
     /// The tools only know Dolby Vision in HEVC. AV1 has it as well.
@@ -32,7 +50,38 @@ public struct FileReport: Sendable {
         // Brightness and HDR10+ are stored in the picture
         async let first = try? ProcessRunner.output(tool, ["-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1", "-show_frames", "-of", "json", url.path])
         let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? nil
-        return try await parse(Data(all.utf8), frame: Data((first ?? "").utf8), bytes: bytes, url: url)
+        async let start = try? beginning(of: url)
+        return try await parse(Data(all.utf8), frame: Data((first ?? "").utf8), start: start ?? Data(), bytes: bytes, url: url)
+    }
+
+    /// The first frame as it is stored, where encoders leave their name
+    private static func beginning(of url: URL) async throws -> Data {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("Remuse-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let ffmpeg = try Tools.locate("ffmpeg")
+        // In some files the mark is in the header, which this filter puts in front of the frame
+        for filter in ["hevc_mp4toannexb", "h264_mp4toannexb"] {
+            let arguments = ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", url.path, "-map", "0:v:0", "-c", "copy", "-frames:v", "1", "-bsf:v", filter, "-f", "data", file.path]
+            if (try? await ProcessRunner.output(ffmpeg, arguments)) != nil { return try Data(contentsOf: file) }
+        }
+        return Data()
+    }
+
+    /// x264 and x265 write their name and settings into the video. Other programs only leave a tag in the file.
+    static func encoder(in start: Data, tag: String, program: String) -> String? {
+        let text = String(data: start, encoding: .isoLatin1) ?? ""
+        for (name, mark) in [("x265", "x265 (build"), ("x264", "x264 - core")] {
+            guard let at = text.range(of: mark) else { continue }
+            let settings = text[at.lowerBound...].prefix(6000)
+            func value(_ key: String) -> Double? {
+                settings.range(of: "\\b\(key)=[0-9.]+", options: .regularExpression).flatMap { Double(settings[$0].dropFirst(key.count + 1)) }
+            }
+            if let crf = value("crf") { return "\(name), CRF \(crf.formatted(.number.precision(.fractionLength(0...1)).locale(locale)))" }
+            return value("bitrate").map { "\(name), \(rate($0 * 1000))" } ?? name
+        }
+        // "Lavc63.24.100 hevc_videotoolbox"
+        if tag.hasPrefix("Lavc"), let name = tag.split(separator: " ").last, !name.hasPrefix("Lavc") { return name.hasPrefix("lib") ? String(name.dropFirst(3)) : String(name) }
+        return program.hasPrefix("HandBrake") ? "HandBrake" : nil
     }
 
     private struct Probe: Decodable {
@@ -52,7 +101,7 @@ public struct FileReport: Sendable {
         var streams: [Stream]?, format: Format?, chapters: [Chapter]?, frames: [Frame]?
     }
 
-    static func parse(_ data: Data, frame: Data = Data(), bytes: Int64?, url: URL) throws -> FileReport {
+    static func parse(_ data: Data, frame: Data = Data(), start: Data = Data(), bytes: Int64?, url: URL) throws -> FileReport {
         let probe = try JSONDecoder().decode(Probe.self, from: data), streams = probe.streams ?? []
         let isPicture = { (s: Probe.Stream) in s.disposition?["attached_pic"] == 1 }
         guard let v = streams.first(where: { $0.codec_type == "video" && !isPicture($0) }) else { throw RemuxError("No video track found.") }
@@ -121,7 +170,8 @@ public struct FileReport: Sendable {
         let audio = streams.filter { $0.codec_type == "audio" }.enumerated().map { i, s in
             let format = Self.audioFormat(s.codec_name ?? "", s.profile ?? ""), depth = s.bits_per_raw_sample.flatMap { Int($0) } ?? s.bits_per_sample ?? 0, bytes = size(s)
             return Track(
-                language: language(s), format: format, channels: s.channels ?? 0, isSigns: isOn(s, "comment"),
+                language: language(s), format: format, channels: s.channels ?? 0, isSigns: isOn(s, "comment") || (s.tags?["title"] ?? "").localizedCaseInsensitiveContains("commentary"),
+                codec: s.codec_name ?? "", profile: s.profile ?? "", bytes: bytes,
                 rows: lines([
                     ("Track", "\(i + 1)"), ("Name", s.tags?["title"] ?? s.tags?["name"]), ("Language", language(s)), ("Format", format), ("Channels", s.channels.map(AudioTrack.layoutName)),
                     ("Sample rate", s.sample_rate.flatMap { Double($0) }.map { "\(($0 / 1000).formatted(.number.precision(.fractionLength(0...1)).locale(Self.locale))) kHz" }), ("Bit depth", depth > 0 ? "\(depth) bit" : nil),
@@ -136,7 +186,7 @@ public struct FileReport: Sendable {
             // The same rule as for converting, see `MediaInfo`
             let isSigns = isOn(s, "forced") || ["sign", "song", "forced"].contains { title.localizedCaseInsensitiveContains($0) } || (sizes[i] > 0 && sizes[i] * 3 < largest)
             return Track(
-                language: language(s), format: codec, channels: 0, isSigns: isSigns,
+                language: language(s), format: codec, channels: 0, isSigns: isSigns, codec: codec, profile: "", bytes: size(s),
                 rows: lines([
                     ("Track", "\(i + 1)"), ("Name", title), ("Language", language(s)), ("Kind", isSigns ? "Signs & Songs" : "Full"),
                     ("Format", ["hdmv_pgs_subtitle": "Pictures (PGS)", "dvd_subtitle": "Pictures (DVD)", "subrip": "Text (SRT)", "mov_text": "Text (MP4)", "ass": "Text (ASS)"][codec] ?? codec),
@@ -146,8 +196,12 @@ public struct FileReport: Sendable {
         let chapters = (probe.chapters ?? []).enumerated().map { i, c in
             Row("Chapter \(i + 1)", formatDuration(Double(c.start_time ?? "") ?? 0) + (c.tags?["title"].map { " · \($0)" } ?? ""))
         }
+        let program = tags["encoder"] ?? "", pixels = v.pix_fmt ?? ""
+        let picture = Picture(
+            codec: codec, tag: v.codec_tag_string ?? "", depth: Self.depth(pixels), hdr: hdr, frameRate: frames, bytes: videoBytes, fileBytes: bytes, isMP4: container.contains("mp4"),
+            isFromMakeMKV: program.contains("makemkv"), encoder: encoder(in: start, tag: v.tags?.first { $0.key.lowercased() == "encoder" }?.value ?? "", program: program))
         return FileReport(
-            url: url, duration: length, general: general, video: video, tags: Self.details(tags), chapters: chapters, audio: audio, subtitles: subtitles, dolby: dolby, width: width, height: height)
+            url: url, duration: length, general: general, video: video, tags: Self.details(tags), chapters: chapters, audio: audio, subtitles: subtitles, dolby: dolby, width: width, height: height, picture: picture)
     }
 
     private static func details(_ tags: [String: String]) -> [Row] {
@@ -177,12 +231,12 @@ public struct FileReport: Sendable {
         return parts.count == 2 && parts[1] > 0 ? parts[0] / parts[1] : nil
     }
     private static func colors(_ format: String) -> String {
-        let depth = format.contains("p10") ? 10 : format.contains("p12") ? 12 : 8
-        return "\(depth) bit, " + (format.contains("444") ? "4:4:4" : format.contains("422") ? "4:2:2" : "4:2:0")
+        "\(depth(format)) bit, " + (format.contains("444") ? "4:4:4" : format.contains("422") ? "4:2:2" : "4:2:0")
     }
+    private static func depth(_ format: String) -> Int { format.contains("p10") ? 10 : format.contains("p12") ? 12 : 8 }
     static func audioFormat(_ codec: String, _ profile: String) -> String {
         let name = ["truehd": "Dolby TrueHD", "eac3": "Dolby Digital Plus (E-AC-3)", "ac3": "Dolby Digital (AC-3)", "alac": "ALAC (lossless)", "flac": "FLAC (lossless)", "aac": "AAC", "opus": "Opus", "mp3": "MP3"][codec]
-            ?? (codec == "dts" ? (profile.isEmpty ? "DTS" : profile) : codec.hasPrefix("pcm_") ? "PCM (lossless)" : codec.uppercased())
+            ?? (codec == "dts" ? (profile.isEmpty ? "DTS" : profile.replacingOccurrences(of: " + DTS:X", with: " with DTS:X")) : codec.hasPrefix("pcm_") ? "PCM (lossless)" : codec.uppercased())
         return name + (profile.contains("Atmos") ? " with Atmos" : "")
     }
 
@@ -305,7 +359,8 @@ public struct FileReport: Sendable {
     }
 
     /// One file, or two next to each other. Tracks are matched by what they contain, because their order can differ.
-    public static func sections(_ left: FileReport?, _ right: FileReport?) -> [Section] {
+    /// The score is left out while something is still being read, because it would change.
+    public static func sections(_ left: FileReport?, _ right: FileReport?, withScore: Bool = true) -> [Section] {
         let isPair = left != nil && right != nil
         func section(_ title: String, _ a: [Row]?, _ b: [Row]?, isMissing: Bool = false) -> Section? {
             let a = a ?? [], b = b ?? []
@@ -328,7 +383,11 @@ public struct FileReport: Sendable {
                 section(pairs.count == 1 ? title : "\(title) \(n + 1)", pair.0?.rows ?? (left == nil ? nil : missing), pair.1?.rows ?? (right == nil ? nil : missing), isMissing: isPair && (pair.0 == nil || pair.1 == nil))
             }
         }
-        var all = [section("General", left?.general, right?.general), section("Video", left?.video, right?.video), section("Dolby Vision", left?.dolbyRows, right?.dolbyRows)].compactMap { $0 }
+        let isDisc = isDiscVideo(left, right)
+        var all = [
+            withScore ? section("Quality", left?.scoreRows(isDisc), right?.scoreRows(isDisc)) : nil, section("General", left?.general, right?.general),
+            section("Video", left?.videoRows(isDisc), right?.videoRows(isDisc)), section("Dolby Vision", left?.dolbyRows, right?.dolbyRows),
+        ].compactMap { $0 }
         all += tracks("Audio", left?.audio ?? [], right?.audio ?? [], [
             { $0.language == $1.language && $0.format == $1.format && $0.channels == $1.channels && $0.isSigns == $1.isSigns }, { $0.language == $1.language && $0.isSigns == $1.isSigns },
         ])

@@ -56,6 +56,9 @@ struct InfoView: View {
                     Button("Compare with…") { info.choose() }.help("Open a second file, or drop it here")
                 }
             }
+            if let verdict = info.verdict {
+                Label(verdict, systemImage: "scalemass").textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
             if info.isMeasuring || !info.toMeasure.isEmpty {
                 HStack {
                     if info.isMeasuring {
