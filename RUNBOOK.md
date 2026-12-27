@@ -32,7 +32,7 @@ How to run, check and repair Remuse, and why it works the way it does. Features 
 - An MKV and its MP4 always differ in some points, such as the container and the names of the tracks. "Size of the picture" should be the same. It is only a size: whether the video is bit-identical is checked while converting.
 - The score has 60 points for the picture (resolution 20, HDR 12, not re-encoded 10, bits per pixel 18), 30 for the best English sound (format 15, channels 10, Atmos or DTS:X 5) and 10 for extras (full subtitles 6, chapters 4). Up to 3 points apart counts as equal. It rates what is in the file, not how good it looks, so watch a scene before deleting anything.
 - "Re-encoded" looks for the marks of x264 and x265 and the tags of ffmpeg and HandBrake. "No sign of it" is no proof, because marks can be removed. Some discs are made with x264 themselves, which is only noticed in files from MakeMKV.
-- "Plays on Apple devices" is about Apple's own player. Apps such as Infuse play more. The rules were tested with `App/player-test.sh` on an Intel Mac with macOS 26; run it on another Mac to compare. It is not part of the score.
+- "Plays on Apple devices" is about Apple's own player. Apps such as Infuse play more. The rules were tested with `App/player-test.sh` on an Intel Mac with macOS 26 and an M4 Pro with macOS 27. Only AV1 and 10-bit H.264 differed: they play on the M4, but not on the Intel Mac. iPhone and Apple TV were not tested. It is not part of the score.
 - FEL or MEL and the black bars come from five samples of one second, not from the whole video.
 
 ## Convert a series

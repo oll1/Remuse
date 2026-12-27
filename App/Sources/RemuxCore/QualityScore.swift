@@ -89,14 +89,14 @@ extension FileReport {
 
     enum Apple: Equatable { case yes(String), partly(String), no(String) }
 
-    /// Checked with Apple's own player on macOS 26. Apps such as Infuse play much more.
+    /// Checked with Apple's own player on an Intel Mac with macOS 26 and an M4 with macOS 27, see player-test.sh. Apps such as Infuse play much more.
     var apple: Apple {
         guard picture.isMP4 else { return .no("they need an MP4") }
         switch picture.codec {
         case "hevc":
             guard ["hvc1", "dvh1"].contains(picture.tag) else { return .no("the codec tag has to be hvc1, not \(picture.tag)") }
             if dolby?.profile == 7 { return .partly("not made for Dolby Vision profile 7") }
-        case "h264": if picture.depth > 8 { return .no("H.264 with \(picture.depth) bit") }
+        case "h264": if picture.depth > 8 { return .partly("H.264 with \(picture.depth) bit only on newer devices") }
         case "av1": return .partly("AV1 only on newer devices")
         case "mpeg2video": return .partly("MPEG-2 only on the Mac")
         default: return .no("the video format")
@@ -151,8 +151,13 @@ extension FileReport {
         if !minus.isEmpty { text.append("\(sentence(other)) has \(minus).") }
         let english = [left, right].map { $0.audio.contains { $0.language == "English" && !$0.isSigns } }
         if english[0] != english[1] { text.append("Only \(english[0] ? names[0] : names[1]) has English sound.") }
-        let plays = [left, right].map { if case .yes = $0.apple { true } else { false } }
-        if plays[0] != plays[1] { text.append("Only \(plays[0] ? names[0] : names[1]) plays on Apple devices.") }
+        let plays = [left, right].map { file in
+            switch file.apple { case .yes: 2; case .partly: 1; case .no: 0 }
+        }
+        if plays[0] != plays[1] {
+            let best = max(plays[0], plays[1]), limit = best == 1 ? ", with limits" : min(plays[0], plays[1]) == 1 ? " without limits" : ""
+            text.append("Only \(plays[0] == best ? names[0] : names[1]) plays on Apple devices\(limit).")
+        }
         return text.joined(separator: " ")
     }
 }

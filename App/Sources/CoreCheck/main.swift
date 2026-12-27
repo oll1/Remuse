@@ -793,7 +793,8 @@ do {
     func isNo(_ a: FileReport.Apple) -> Bool { if case .no = a { true } else { false } }
     func isPartly(_ a: FileReport.Apple) -> Bool { if case .partly = a { true } else { false } }
     check("plays on Apple devices", try plays("hevc", "hvc1", ["alac"]) == .yes("") && plays("h264", "avc1", ["alac", "truehd"]) == .yes("without the track in Dolby TrueHD"))
-    check("doesn't play", try isNo(plays("hevc", "hev1", ["aac"])) && isNo(plays("h264", "avc1", ["aac"], format: "yuv420p10le")) && isNo(plays("vc1", "vc-1", ["aac"])) && isNo(plays("hevc", "", ["aac"], container: "matroska,webm")))
+    check("doesn't play", try isNo(plays("hevc", "hev1", ["aac"])) && isNo(plays("vc1", "vc-1", ["aac"])) && isNo(plays("hevc", "", ["aac"], container: "matroska,webm")))
+    check("only on newer devices", try isPartly(plays("h264", "avc1", ["aac"], format: "yuv420p10le")) && isPartly(plays("av1", "av01", ["aac"])))
     check("plays without sound", try isPartly(plays("hevc", "hvc1", ["dts", "truehd"])))
     // DTS:X and HDR10+
     check("DTS:X", FileReport.audioFormat("dts", "DTS-HD MA + DTS:X") == "DTS-HD MA with DTS:X" && FileReport.audioFormat("dts", "DTS-HD MA + DTS:X IMAX") == "DTS-HD MA with DTS:X IMAX")
