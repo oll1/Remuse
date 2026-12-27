@@ -325,6 +325,7 @@ Check what is listed before deleting it.
 | The window has no title | Like most Mac apps. The name is still in the menu bar and the Window menu |
 | Each part of `CoreCheck` is a function | As one large block with `await`, it took the compiler 9 minutes instead of 1 |
 | `CoreCheck` instead of XCTest | XCTest needs the full Xcode |
+| One release for Apple silicon and Intel | Each Mac runs its own version. Two releases would only save about half of an 8 MB download, and people could pick the wrong one |
 | Releases are compared by the date of their commit | Versions contain a commit and can't be sorted. `build.sh` writes the date into the app |
 | The app only tells about new versions and doesn't install them | Replacing itself would need more code or an extra framework |
 | The app is signed with Developer ID when `build.sh` finds the profile and certificate, otherwise for this Mac only | iCloud Keychain needs the profile. Without a developer account the app still works, but each Mac has its own TMDB key |
