@@ -23,7 +23,7 @@ Get `Remuse.dmg` from the [latest release](https://github.com/oll1/Remuse/releas
 MakeMKV alone gives you files such as `title_t03.mkv`. You then have to find out which episode each one is, look up its title, rename it, sort it into a folder, convert it and add the details. Remuse does this for you:
 
 <p align="center">
-  <img src="docs/rip-view.png" width="700" alt="The Rip view with disc 2 of a series: three titles are recognized as episodes 4 to 6 and named, a combined title and an extra are left out">
+  <img src="docs/rip-view.png" width="700" alt="The Rip view with disc 2 of a series: three titles are recognized as episodes 4 to 6 and named, a combined title and an extra are left out. Below are the options for the output">
   <br>
   <em>Disc 2 of a series (example data). Episodes 4 to 6 are recognized by their lengths. The "play all" title and the extra stay off.</em>
 </p>
@@ -54,7 +54,7 @@ Good to know:
 Drop in MKV files or a folder, check the title and tracks, and press Start.
 
 <p align="center">
-  <img src="docs/convert-view.png" width="800" alt="The Convert view with three episodes: one is finished and bit-identical, one is being written, one is waiting">
+  <img src="docs/convert-view.png" width="800" alt="The Convert view with three episodes: one is finished and bit-identical, one is being converted, one is waiting">
   <br>
   <em>Three episodes in the queue (example data). The first one is finished and checked. Its details come from TMDB.</em>
 </p>
@@ -66,7 +66,7 @@ Drop in MKV files or a folder, check the title and tracks, and press Start.
 - **Subtitles** in English are included. The picture subtitles of Blu-rays become text, using the text recognition built into macOS.
 - **Details** are added: titles, description, date, genre, network, chapters and the HD/4K flag, and optionally the poster.
 - **MKVs get the same details**, right after ripping or copied from a finished MP4 in the Info view, with the cover. Picture and sound are not changed. When such an MKV is converted later, its details are used.
-- **Every MP4 is compared with the original.** "Bit-identical" means that video and audio are exactly the same. The checksums are stored in the MP4, so damage can be found years later, on any Mac. MKVs can get checksums too, in the Info view or right after ripping.
+- **Every MP4 is compared with the original.** "Bit-identical" means that video and audio are exactly the same. See [Find damage years later](#find-damage-years-later).
 
 ### What saves you work
 
@@ -115,6 +115,24 @@ Drop in a folder to get all videos in one list, with score, sound and problems. 
 - rename MP4s to fit their details, with a preview and undo
 - add everything without an MP4 to the queue
 - check files for damage
+
+## Find damage years later
+
+Drives age, and copies go wrong without a warning. A film can have broken spots for years before anyone notices. Remuse therefore gives the video and every audio track its own checksum, a kind of fingerprint, and stores it inside the file.
+
+<p align="center">
+  <img src="docs/checksums.png" width="800" alt="The Info view of an MP4 after a damage check: the video and the audio track each have a checksum with a green mark and the note Not changed since the conversion">
+  <br>
+  <em>After "Check for Damage" (example data): the video and the audio track are still the same as on the day of the conversion.</em>
+</p>
+
+- **One checksum per track:** you see whether the video or a certain audio track is damaged. Even a single wrong bit is found.
+- **Details can change:** a new title, poster or file name doesn't affect the checksums. Tracks that another program moved are still recognized.
+- **They travel with the file,** so it can be checked on any Mac, even after moving it to another drive.
+- **Fast:** checksums use XXH3 with 128 bits. The speed of the drive is usually the limit, not the Mac.
+- **Unique ID:** made from all checksums with SHA-256. Two MP4s with the same ID have the same picture and sound, whatever they are called.
+
+New MP4s get their checksums while converting, and older ones with an update. MKVs get them with a click in the Info view, or right after ripping if you turn it on. A check shows damage but can't repair it, so keep a backup of what matters to you. Subtitles are not covered.
 
 ## Limits
 
