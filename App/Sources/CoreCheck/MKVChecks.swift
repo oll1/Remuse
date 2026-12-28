@@ -82,7 +82,7 @@ func checkMKVs(in folder: URL) async throws {
     let mp4 = try await Converter(info: info, settings: settings, outputFolder: folder, replaceExisting: true) { _ in }.run().file
     let made = try await Metadata.update(mp4, [.init(key: "genre", value: "Drama")]), other = try await FileReport.read(mp4)
     check("mkv: ID of the original in the MP4", ContentHash.sourceID(made.tags) == stored.id && ContentHash.storedID(made.tags) != stored.id && !other.tags.contains { $0.value == stored.id })
-    func note(_ a: FileReport, _ b: FileReport?) -> [FrameCheck.Line?] { FileReport.sections(a, b).flatMap(\.lines).filter { $0.label == "ID of the original" }.map { $0.leftNote ?? $0.rightNote } }
+    func note(_ a: FileReport, _ b: FileReport?) -> [FrameCheck.Line?] { FileReport.sections(a, b).flatMap(\.lines).filter { $0.label == "Source Unique ID" }.map { $0.leftNote ?? $0.rightNote } }
     check("mkv: comparing says that they belong together", note(report, other).first??.text == "Made from the file on the left" && note(other, report).first??.text == "Made from the file on the right" && note(other, nil) == [nil])
     try await checkStoredHash(mp4)
 

@@ -115,7 +115,13 @@ Drop in a folder to get all videos in one list, with score, sound and problems. 
 - rename MP4s to fit their details, with a preview and undo
 - add everything without an MP4 to the queue
 - copy titles, descriptions and covers from the MP4s to their MKVs
-- check files for damage, and help repair them
+- check files for damage, and [help repair them](#repair-what-is-damaged)
+
+<p align="center">
+  <img src="docs/copy-details.png" width="640" alt="The window Copy Details to MKVs: a list of five episodes shows which details each MKV gets from its MP4. The last one is not selected, because the lengths of both files are different">
+  <br>
+  <em>Your MKVs can have the same titles, descriptions and covers as the MP4s. You see what will change first, and pairs that may not belong together are left out (example data).</em>
+</p>
 
 ## Find damage years later
 
@@ -131,11 +137,24 @@ Drives age, and copies go wrong without a warning. A film can have broken spots 
 - **Details can change:** a new title, poster or file name doesn't affect the checksums. Tracks that another program moved are still recognized.
 - **They travel with the file,** so it can be checked on any Mac, even after moving it to another drive.
 - **Fast:** checksums use XXH3 with 128 bits. The speed of the drive is usually the limit, not the Mac.
-- **Unique ID:** made from all checksums with SHA-256. Two MP4s with the same ID have the same picture and sound, whatever they are called. Each MP4 also stores the ID of the MKV it was made from.
+- **Unique ID:** made from all checksums with SHA-256. Two MP4s with the same ID have the same picture and sound, whatever they are called. Each MP4 also stores the ID of its MKV as "Source Unique ID", so you always know where it came from.
 
 New MP4s get their checksums while converting, and older ones with an update. MKVs get them with a click in the Info view, or right after ripping if you turn it on. Subtitles are not covered.
 
-**Repair:** Remuse can put back a backup copy, which it recognizes even under another name, or convert the MKV again with the same details and tracks. The damaged file is only replaced once the new one was checked. For this you need the MKV or a backup, so keep one of what matters to you.
+### Repair what is damaged
+
+<p align="center">
+  <img src="docs/repair.png" width="640" alt="The window Repair a Damaged File: a backup with the same picture and sound was found in a backup folder, and so was the MKV that the MP4 was made from">
+  <br>
+  <em>Both ways to repair an episode, found by their IDs (example data).</em>
+</p>
+
+When a check finds damage, "Repair…" looks for an undamaged source:
+
+- **Restore a backup:** recognized by its unique ID, even under another name.
+- **Convert the MKV again:** with the same details, tracks and cover as before.
+
+The damaged file is only replaced once the new one was checked. For this you need the MKV or a backup, so keep one of what matters to you.
 
 ## Limits
 

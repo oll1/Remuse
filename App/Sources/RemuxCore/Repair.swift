@@ -167,7 +167,7 @@ extension Library {
             let changes = from.newDetails(for: to), needsOrigin = from.originID == nil && isSameLength && !ids.isEmpty
             guard !changes.isEmpty || needsOrigin else { return nil }
             let warning = isLinked ? nil : !isSameLength ? "The lengths are different (\(formatDuration(from.duration)) and \(formatDuration(to.duration))), so it may not be the same version."
-                : from.originID != nil && ids.count == 2 ? "The MP4 was made from another MKV." : nil
+                : from.originID != nil && ids.contains(where: { $0.count == from.originID?.count }) ? "The MP4 was made from another MKV." : nil
             return DetailsCopy(mp4: mp4.url, mkv: mkv.url, changes: changes, needsOrigin: needsOrigin, warning: warning)
         }
     }
@@ -178,7 +178,7 @@ extension FileReport {
     /// Of the MKV that this MP4 was made from
     var originID: String? { value(Self.originLabel) }
     /// What an MP4 made from this file can say about it
-    var ids: [String] { [value("Unique ID"), value(Self.matroskaLabel)].compactMap { $0 } }
+    var ids: [String] { [value("Unique ID"), matroskaID].compactMap { $0 }.reduce(into: []) { if !$0.contains($1) { $0.append($1) } } }
 
     /// Labels of what `mkv` doesn't have, or has with another value
     func newDetails(for mkv: FileReport) -> [String] {

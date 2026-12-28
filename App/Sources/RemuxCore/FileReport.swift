@@ -34,6 +34,8 @@ public struct FileReport: Sendable {
     public var repairs: [String] = []
     /// Only on request, because all of the file is read
     public var measured: Measured?
+    /// The ID that an MKV has by itself. Shown as its "Unique ID" as long as it has no checksums.
+    let matroskaID: String?
     /// Checksums that Remuse stored when converting
     public let contentHash: ContentHash?
     /// Also those that can't be read
@@ -162,7 +164,7 @@ public struct FileReport: Sendable {
             ("Container", container.contains("matroska") ? "Matroska (MKV)" : container.contains("mp4") ? "MP4" : container == "mpegts" ? "Blu-ray stream (M2TS)" : container),
             ("Size", bytes.map(Self.size)), ("Length", length > 0 ? formatDuration(length) : nil), ("Bit rate", rate(bytes)),
             ("Title", tags["title"]), ("Created at", tags["creation_time"].map(Self.localTime)), ("Created by", tags["encoder"]),
-            ("Cover picture", streams.contains(where: isPicture) ? "Yes" : nil), ("Checksums", ContentHash.origin(tags)), ("Unique ID", ContentHash.storedID(tags)), (Self.matroskaLabel, matroskaID), (Self.originLabel, ContentHash.sourceID(tags)),
+            ("Cover picture", streams.contains(where: isPicture) ? "Yes" : nil), ("Checksums", ContentHash.origin(tags)), ("Unique ID", ContentHash.storedID(tags) ?? matroskaID), (Self.originLabel, ContentHash.sourceID(tags)),
         ])
 
         let codec = v.codec_name ?? "", width = v.width ?? 0, height = v.height ?? 0
@@ -232,7 +234,7 @@ public struct FileReport: Sendable {
             isFromMakeMKV: program.contains("makemkv"), encoder: encoder(in: start, tag: v.tags?.first { $0.key.lowercased() == "encoder" }?.value ?? "", program: program))
         return FileReport(
             url: url, duration: length, general: general, video: video, tags: Self.details(container.contains("matroska") ? MKVDetails.translated(tags, flag: MediaInfo.resolutionFlag(width, height)) : tags), chapters: chapters, audio: audio, subtitles: subtitles, dolby: dolby, width: width, height: height, picture: picture,
-            contentHash: hash)
+            matroskaID: matroskaID, contentHash: hash)
     }
 
     private static func details(_ tags: [String: String]) -> [Row] {
@@ -403,8 +405,7 @@ public struct FileReport: Sendable {
         }
     }
     private static let checksum = "Checksum ("
-    /// The first one is what MediaInfo shows as "Unique ID"
-    static let matroskaLabel = "ID of the MKV", originLabel = "ID of the original"
+    static let originLabel = "Source Unique ID"
     /// Says when the file next to it is the one that this one was made from
     private func general(next other: FileReport?, _ side: String) -> [Row] {
         general.map { row in
@@ -453,8 +454,8 @@ public struct FileReport: Sendable {
             }
             return Section(title: title, lines: labels.map { label in
                 let first = row(a, label), second = row(b, label), l = first?.value, r = second?.value
-                // A file without checksums says nothing about its content
-                let isUnknown = (label.hasPrefix("Checksum") || label == "Unique ID" || label == Self.originLabel || label == Self.matroskaLabel) && (l == nil || r == nil)
+                // A file without checksums says nothing about its content. The ID that an MKV has by itself is another kind, with another length.
+                let isUnknown = (label.hasPrefix("Checksum") || label == "Unique ID" || label == Self.originLabel) && (l == nil || r == nil || (label.hasSuffix("Unique ID") && l?.count != r?.count))
                 return Line(label: label, left: l, right: r, isDifferent: isPair && l != r && !isUnknown && (!isMissing || label == "Track"), leftNote: first?.note, rightNote: second?.note)
             }, isMissing: isMissing)
         }

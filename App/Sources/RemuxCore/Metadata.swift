@@ -13,7 +13,7 @@ public enum Metadata {
             [
                 "title": "Title", "media_type": "Type", "show": "Series", "season_number": "Season", "episode_sort": "Episode",
                 "episode_id": "Episode number", "description": "Description", "synopsis": "Long description", "date": "Date", "genre": "Genre",
-                "network": "Network", "hd_video": "HD/4K flag", ContentHash.tag: "Checksums", ContentHash.idTag: "Unique ID", ContentHash.sourceTag: "ID of the original",
+                "network": "Network", "hd_video": "HD/4K flag", ContentHash.tag: "Checksums", ContentHash.idTag: "Unique ID", ContentHash.sourceTag: "Source Unique ID",
             ][key] ?? key
         }
         public var text: String {

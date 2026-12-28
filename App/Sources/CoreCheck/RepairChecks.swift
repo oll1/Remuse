@@ -31,8 +31,10 @@ func checkRepair(in folder: URL) async throws {
     let made = try await MediaInfo.read(mp4), hash = await ContentHash.stored(in: mp4)
     check("origin: stored in the MP4 without checksums in the MKV", id != nil && ContentHash.sourceID(made.tags) == id)
     let left = try await FileReport.read(mkv), right = try await FileReport.read(mp4), wrong = try await FileReport.read(other)
-    func note(_ a: FileReport, _ b: FileReport) -> String? { FileReport.sections(a, b).flatMap(\.lines).first { $0.label == "ID of the original" }?.rightNote?.text }
+    func note(_ a: FileReport, _ b: FileReport) -> String? { FileReport.sections(a, b).flatMap(\.lines).first { $0.label == "Source Unique ID" }?.rightNote?.text }
     check("origin: shown in the report", note(left, right) == "Made from the file on the left" && note(wrong, right) == "Not made from the file on the left")
+    func ids(_ file: FileReport) -> [String] { FileReport.sections(file, nil).flatMap(\.lines).filter { $0.label.contains("ID") && $0.label.contains("nique") }.map { "\($0.label) \($0.left ?? "")" } }
+    check("origin: one ID for the MKV, two for the MP4", ids(left) == ["Unique ID \(id ?? "")"] && ids(right) == ["Unique ID \(hash?.id ?? "")", "Source Unique ID \(id ?? "")"], "\(ids(left)) \(ids(right))")
     let found = try await Repair.original(of: mp4, among: [other, mp4, mkv]), none = try await Repair.original(of: mp4, among: [other])
     check("repair: MKV found by its ID", found?.url == mkv && found?.isSure == true && none == nil)
     let same = Repair.settings(of: made, for: info)

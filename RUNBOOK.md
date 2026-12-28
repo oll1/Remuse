@@ -134,7 +134,7 @@ MP4s converted or updated since December 27, 2026 contain checksums of their pic
 
 **Checksums in MKVs.** Open the MKV in the Info view and click **#** (Add Checksums) at the top right. The shield next to it is "Check for Damage" and turns green when nothing has changed. For new rips, turn on "Add checksums to the MKVs" in the Rip view; it is off at first. Both need MKVToolNix (`brew install mkvtoolnix`). Only the tags of the MKV are changed, never by itself. 
 
-**Where an MP4 comes from.** Every new MP4 stores the unique ID of its MKV as "ID of the original". Without checksums in the MKV, that is the ID MediaInfo shows as "Unique ID" and Remuse as "ID of the MKV". The Info view says whether two open files belong together. Older MP4s get the ID with "Copy Details to … MKVs" (see above).
+**Where an MP4 comes from.** Every new MP4 stores the "Unique ID" of its MKV as "Source Unique ID". An MKV with checksums has the ID made from them, any other the one it got from the program that made it, which MediaInfo shows as well. If you add checksums to an MKV later, its Unique ID changes, but Remuse still recognizes its older MP4s. The Info view says whether two open files belong together. Older MP4s get the ID with "Copy Details to … MKVs" (see above).
 
 **Details in MKVs.** Title, series, season, episode, description, date, genre, network and cover can also be stored in the MKV. This needs MKVToolNix too.
 
@@ -149,7 +149,7 @@ For all other files, the first check only remembers them. From then on, a file w
 When a check finds damage, press **Repair…** next to the file in the list, or at the top of the Info view. Remuse looks for both ways next to the file and in the open list:
 
 - **Restore a backup:** a file with the same unique ID, even under another name. If it is on another drive, choose the file or a folder to search. The backup is copied next to the damaged file, read back completely, and only then put in its place. Subtitles, details and cover are those of the backup. Works for MP4s and MKVs that have checksums.
-- **Convert the MKV again:** the MKV is found by the "ID of the original", otherwise by film or episode and length. It is added to the queue with the details, tracks, format and cover of the damaged MP4. Check them and press Start. Before converting, the MKV is compared with its own checksums. If it has none, the new picture must match the checksum in the damaged MP4. Dolby Vision can't be compared this way, because a newer `dovi_tool` may write it differently.
+- **Convert the MKV again:** the MKV is found by the "Source Unique ID", otherwise by film or episode and length. It is added to the queue with the details, tracks, format and cover of the damaged MP4. Check them and press Start. Before converting, the MKV is compared with its own checksums. If it has none, the new picture must match the checksum in the damaged MP4. Dolby Vision can't be compared this way, because a newer `dovi_tool` may write it differently.
 
 If anything doesn't fit, the damaged file stays where it is. Otherwise it goes to the Trash as "Name (damaged)". Most network drives have no Trash, so there it is deleted. The MKV is always kept, whatever the settings say.
 
