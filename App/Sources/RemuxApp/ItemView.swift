@@ -166,6 +166,15 @@ struct ItemView: View {
                     }
                 }
                 LabeledContent("Name", value: item.settings.problem == nil ? item.settings.fileName : "–")
+                if item.url.pathExtension.lowercased() == "mkv", item.info.map(ContentHash.isStored) == false, item.replaces == nil, item.settings.testSeconds == 0 {
+                    let hasTool = model.tools.mkvToolNix?.works == true
+                    Toggle(isOn: Binding { model.addsChecksumsToMKVs && hasTool } set: { model.addsChecksumsToMKVs = $0 }) {
+                        Text("Add checksums to the MKV")
+                        Text(hasTool ? "Later, they show whether it was damaged on the drive, and which MP4 was made from it. The MKV is read once more. Only its tags change, not picture and sound. Applies to all files."
+                            : "Needs MKVToolNix. Install it in Terminal with: brew install mkvtoolnix")
+                    }
+                    .disabled(!hasTool)
+                }
                 Toggle("Only convert the first 60 seconds (test)", isOn: Binding { item.settings.testSeconds > 0 } set: { item.settings.testSeconds = $0 ? 60 : 0 }).disabled(item.replaces != nil)
             }
     }
@@ -351,6 +360,7 @@ struct StatusBanner: View {
                         .font(.callout)
                     check
                     if let error = item.posterError { Text("Without the poster: \(error)").font(.callout).foregroundStyle(.orange) }
+                    if let problem = result.checksumsProblem { Text("The MKV has no checksums: \(problem)").font(.callout).foregroundStyle(.secondary) }
                     if let old = result.replaced { Text(old == .inTrash ? "It took the place of the damaged file, which is in the Trash" : old == .deleted ? "It took the place of the damaged file, which was deleted. Its drive has no Trash" : "It took the place of the damaged file, which could not be removed and is next to it").font(.callout).foregroundStyle(.secondary) }
                     if let text = result.original.text { Text(text).font(.callout).foregroundStyle(.secondary) }
                 }

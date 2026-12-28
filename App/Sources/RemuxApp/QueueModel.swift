@@ -186,6 +186,8 @@ final class QueueModel {
     /// Applies to all files
     var useSeasonFolders = Preferences.useSeasonFolders { didSet { Preferences.useSeasonFolders = useSeasonFolders } }
     /// Applies to all files
+    var addsChecksumsToMKVs = Preferences.addsChecksumsToMKVs { didSet { Preferences.addsChecksumsToMKVs = addsChecksumsToMKVs } }
+    /// Applies to all files
     var addsPoster = Preferences.addsPoster {
         didSet {
             Preferences.addsPoster = addsPoster
@@ -900,6 +902,7 @@ final class QueueModel {
             useSeasonFolders: useSeasonFolders, checkedSubtitles: checked, poster: poster
         ) { progress in Task { @MainActor in if item.state == .running { item.progress = progress } } }
         converter.replaces = item.replaces
+        converter.addsChecksums = addsChecksumsToMKVs
         do {
             let result = try await converter.run()
             if item.replaces != nil {

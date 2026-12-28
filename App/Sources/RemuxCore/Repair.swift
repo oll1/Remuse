@@ -122,16 +122,34 @@ public struct DetailsCopy: Sendable, Identifiable, Equatable {
     public let mp4: URL, mkv: URL
     /// Names of the details that are new or different, such as "Genre"
     public let changes: [String]
-    /// The MP4 does not say yet which MKV it was made from
+    /// The MP4 does not say yet which MKV it was made from, or only with the ID that the MKV had before it got checksums
     public let needsOrigin: Bool
+    /// The MP4 says that it was made from this MKV
+    let isLinked: Bool
+    /// The MKV has no checksums. All of it is read to add them.
+    public let needsChecksums: Bool
+    /// Size of the MKV
+    public let bytes: Int64
     /// A person should choose it: they may not be the same film or episode
     public let warning: String?
     public var id: URL { mkv }
 
-    /// Copies the details. `linksOrigin`: also stores in the MP4 which MKV it belongs to.
-    public func run(linksOrigin: Bool) async throws {
+    /// Whether there is something to do with these settings
+    public func isUseful(linksOrigin: Bool, addsChecksums: Bool) -> Bool { !changes.isEmpty || (linksOrigin && needsOrigin) || (addsChecksums && needsChecksums) }
+
+    /// Copies the details. `linksOrigin`: also stores in the MP4 which MKV it belongs to. `progress` is that of reading the MKV for its checksums.
+    public func run(linksOrigin: Bool, addsChecksums: Bool, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws {
         if !changes.isEmpty { try await MKVDetails.copy(from: mp4, to: mkv) }
-        if linksOrigin, needsOrigin, let id = await ContentHash.originID(of: mkv) { _ = try await Metadata.update(mp4, [.init(key: ContentHash.sourceTag, value: id)]) }
+        var failure: Error?
+        if addsChecksums, needsChecksums {
+            do { try await MKVTags.addChecksums(mkv, progress: progress) } catch { failure = error }
+            try Task.checkCancellation()
+        }
+        // Afterwards, because the checksums give the MKV another ID
+        if linksOrigin, needsOrigin || isLinked, let id = await ContentHash.originID(of: mkv), await ContentHash.sourceID(ContentHash.tags(in: mp4)) != id {
+            _ = try await Metadata.update(mp4, [.init(key: ContentHash.sourceTag, value: id)])
+        }
+        if let failure { throw failure }
     }
 }
 
@@ -164,11 +182,14 @@ extension Library {
                 return value(a) < value(b)
             }), let mp4 = best.file, let from = mp4.report else { return nil }
             let isLinked = ids.contains(from.originID ?? ""), isSameLength = Repair.isSameLength(from.duration, to.duration)
-            let changes = from.newDetails(for: to), needsOrigin = from.originID == nil && isSameLength && !ids.isEmpty
-            guard !changes.isEmpty || needsOrigin else { return nil }
+            let changes = from.newDetails(for: to), needsChecksums = !to.hasChecksums
+            let hasNewID = isLinked && to.contentHash?.isBroken == false && from.originID != ids.first
+            let needsOrigin = (from.originID == nil && isSameLength && !ids.isEmpty) || hasNewID
             let warning = isLinked ? nil : !isSameLength ? "The lengths are different (\(formatDuration(from.duration)) and \(formatDuration(to.duration))), so it may not be the same version."
                 : from.originID != nil && ids.contains(where: { $0.count == from.originID?.count }) ? "The MP4 was made from another MKV." : nil
-            return DetailsCopy(mp4: mp4.url, mkv: mkv.url, changes: changes, needsOrigin: needsOrigin, warning: warning)
+            // An MKV that may be another version is not worth a line only for its checksums
+            guard !changes.isEmpty || needsOrigin || (needsChecksums && warning == nil) else { return nil }
+            return DetailsCopy(mp4: mp4.url, mkv: mkv.url, changes: changes, needsOrigin: needsOrigin, isLinked: isLinked, needsChecksums: needsChecksums, bytes: to.picture.fileBytes ?? 0, warning: warning)
         }
     }
 }

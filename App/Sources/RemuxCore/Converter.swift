@@ -50,6 +50,8 @@ public struct ConversionResult: Sendable, Equatable {
     public var copyCheck: CopyCheck?
     /// What happened to the damaged MP4 that was replaced
     public var replaced: Original?
+    /// Why the MKV did not get checksums. Nil when it has them, or was not meant to get them.
+    public var checksumsProblem: String?
 }
 
 /// Not a failure: there is nothing to do
@@ -78,6 +80,8 @@ public struct Converter: Sendable {
     var pretendedSpeed: Double?
     /// A damaged MP4 whose place the new one takes, whatever its name is. The original is then checked before, and never removed.
     public var replaces: URL?
+    /// Stores checksums in an MKV that has none, so that the MP4 can remember the ID made from them
+    public var addsChecksums = false
 
     public init(
         info: MediaInfo, settings: JobSettings, outputFolder: URL, replaceExisting: Bool, removesOriginal: Bool = false, checksCopy: Bool = false, useSeasonFolders: Bool = false, checkedSubtitles: [Int: [SubtitleCue]] = [:], poster: Poster? = nil,
@@ -136,6 +140,7 @@ public struct Converter: Sendable {
 
         newFolders = try SeasonFolder.create(folder)
 
+        let before = CopyCheck.Stamp(info.url)
         var source = info
         let download = work.appendingPathComponent("original", isDirectory: true)
         if plan.copiesOriginal {
@@ -170,12 +175,15 @@ public struct Converter: Sendable {
             try await DolbyVisionMP4.convert(target, from: source.url, in: work)
         }
         try TrackNames.write(to: target)
-        try? fm.removeItem(at: download)
+        if !addsChecksums { try? fm.removeItem(at: download) }
         try await verify(target)
         // Before copying, because reading everything back from a slow drive takes long
         let quality = try await compare(target, with: checksums, in: work)
         if quality.isDifferent, fm.fileExists(atPath: output.path) { throw RemuxError("\(quality.text) The existing MP4 was not replaced.") }
+        var checksumsProblem: String?
         if !quality.isDifferent {
+            checksumsProblem = try await addChecksums(reading: source.url, since: before, quality)
+            try? fm.removeItem(at: download)
             // Mostly still in the memory of this Mac
             let start = Date()
             let hash = try await ContentHash.make(target, fromDrive: false) { [report] in report(.timed("Storing checksums", "", $0, since: start)) }
@@ -183,7 +191,8 @@ public struct Converter: Sendable {
             if let damaged, !damaged.isBroken, damaged.kind == hash.kind, damaged.video != hash.video, !keepsDolbyVision, ContentHash(tags: info.tags) == nil {
                 throw RemuxError("The picture is not the one the damaged MP4 had at first. This MKV is another version, or damaged as well. Nothing was changed.")
             }
-            try hash.write(to: target, source: ContentHash.originID(info))
+            // Read again, because the MKV may have got checksums since it was opened
+            try hash.write(to: target, source: await ContentHash.originID(of: info.url) ?? ContentHash.originID(info))
         }
         let size = Self.size(target)
         var checksum: Data?
@@ -198,13 +207,27 @@ public struct Converter: Sendable {
             _ = try fm.replaceItemAt(output, withItemAt: partial)
         } else { try fm.moveItem(at: partial, to: output) }
         guard let checksum, let size else {
-            return ConversionResult(file: output, quality: quality, original: removeOriginal(quality, output: output, size: size))
+            return ConversionResult(file: output, quality: quality, original: removeOriginal(quality, output: output, size: size), checksumsProblem: checksumsProblem)
         }
         let removes = removesOriginal && settings.testSeconds == 0 && quality.isIdentical, stamp = removes ? CopyCheck.Stamp(info.url) : nil
         return ConversionResult(
             file: output, quality: quality,
             original: stamp != nil ? .waitsForCheck : removesOriginal && settings.testSeconds == 0 ? .keptNotIdentical : .kept,
-            copyCheck: .init(file: output, size: size, checksum: checksum, original: stamp))
+            copyCheck: .init(file: output, size: size, checksum: checksum, original: stamp), checksumsProblem: checksumsProblem)
+    }
+
+    /// Only for an MKV that stays and has none. A problem is no reason to give up the finished MP4, which then remembers the ID that every MKV has.
+    private func addChecksums(reading copy: URL, since stamp: CopyCheck.Stamp?, _ quality: QualityCheck) async throws -> String? {
+        guard addsChecksums, replaces == nil, settings.testSeconds == 0, !(removesOriginal && quality.isIdentical), MKVTags.isSupported(info.url), MKVTags.hasTools else { return nil }
+        let start = Date()
+        do {
+            try await MKVTags.addChecksums(info.url, reading: copy, since: stamp, fromDrive: false) { [report] in report(.timed("Adding checksums to the MKV", "", $0, since: start)) }
+        } catch {
+            if Task.isCancelled { throw CancellationError() }
+            return error.localizedDescription
+        }
+        try Task.checkCancellation()
+        return nil
     }
 
     private func removeOriginal(_ quality: QualityCheck, output: URL, size: Int64?) -> Original {

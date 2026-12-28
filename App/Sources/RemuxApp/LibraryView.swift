@@ -218,10 +218,16 @@ struct CopyDetailsView: View {
     let library: LibraryModel
     @State private var chosen: Set<URL> = []
     @State private var linksOrigin = true
+    @State private var addsChecksums = true
     @Environment(\.dismiss) private var dismiss
 
     /// Without the switch, there is nothing to do for some
-    private var items: [DetailsCopy] { library.copies.filter { linksOrigin || !$0.changes.isEmpty } }
+    private var items: [DetailsCopy] { library.copies.filter { $0.isUseful(linksOrigin: linksOrigin, addsChecksums: addsChecksums) } }
+
+    private func what(_ item: DetailsCopy) -> String {
+        let all = item.changes + (addsChecksums && item.needsChecksums ? ["Checksums"] : [])
+        return all.isEmpty ? "Only the origin is stored in the MP4" : all.joined(separator: ", ")
+    }
 
     var body: some View {
         let selected = items.filter { chosen.contains($0.id) }
@@ -233,7 +239,7 @@ struct CopyDetailsView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(item.mkv.lastPathComponent)
                         Text("from \(item.mp4.lastPathComponent)").foregroundStyle(.secondary)
-                        Text(item.changes.isEmpty ? "Only the origin is stored in the MP4" : item.changes.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
+                        Text(what(item)).font(.caption).foregroundStyle(.secondary)
                         if let warning = item.warning { Label(warning, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange) }
                     }
                     .padding(.vertical, 3)
@@ -245,19 +251,26 @@ struct CopyDetailsView: View {
                     Text("The unique ID of the MKV shows later where an MP4 comes from, and finds the right MKV for a repair.")
                 }
             }
+            if library.copies.contains(where: \.needsChecksums) {
+                let bytes = selected.filter(\.needsChecksums).reduce(0) { $0 + $1.bytes }
+                Toggle(isOn: $addsChecksums) {
+                    Text("Add checksums to MKVs that have none")
+                    Text("Later, they show whether a file was damaged on the drive. \(bytes > 0 ? "For this, \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)) are read once." : "The files are read once for this.")")
+                }
+            }
             HStack {
                 Button(selected.count == items.count ? "Select None" : "Select All") { chosen = selected.count == items.count ? [] : Set(items.map(\.id)) }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Copy to \(selected.count) MKV\(selected.count == 1 ? "" : "s")") {
                     dismiss()
-                    library.copyDetails(selected, linksOrigin: linksOrigin)
+                    library.copyDetails(selected, linksOrigin: linksOrigin, addsChecksums: addsChecksums)
                 }
                 .keyboardShortcut(.defaultAction).disabled(selected.isEmpty)
             }
         }
         .padding()
-        .frame(width: 680, height: 500)
+        .frame(width: 680, height: 560)
         .onAppear { chosen = Set(library.copies.filter { $0.warning == nil }.map(\.id)) }
     }
 }

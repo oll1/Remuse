@@ -12,15 +12,24 @@ public enum MKVTags {
             .map { folder.appendingPathComponent("\($0)/Contents/MacOS/\(name)") }.first { FileManager.default.isExecutableFile(atPath: $0.path) }
     }
 
+    static var hasTools: Bool { locate("mkvpropedit") != nil && locate("mkvextract") != nil }
+
     /// Reads all of the file, then stores its checksums and their ID. Files that have them already stay as they are.
     public static func addChecksums(_ url: URL, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws {
+        try await addChecksums(url, reading: url, since: nil, progress: progress)
+    }
+
+    /// `copy`: the file itself, or a copy on this Mac that is faster to read. `since`: what the file was like when the copy was made.
+    static func addChecksums(_ url: URL, reading copy: URL, since: CopyCheck.Stamp?, fromDrive: Bool = true, progress: @escaping @Sendable (Double) -> Void) async throws {
         guard isSupported(url) else { throw RemuxError("This is not an MKV.") }
-        guard locate("mkvpropedit") != nil, locate("mkvextract") != nil else { throw RemuxError("MKVToolNix is needed for this. Install it in Terminal with: brew install mkvtoolnix") }
+        guard hasTools else { throw RemuxError("MKVToolNix is needed for this. Install it in Terminal with: brew install mkvtoolnix") }
         let before = try await MediaInfo.read(url)
         guard !ContentHash.isStored(in: before) else { return }
         guard FileManager.default.isWritableFile(atPath: url.path) else { throw RemuxError("\(url.lastPathComponent) is write-protected.") }
-        let stamp = CopyCheck.Stamp(url), hash = try await ContentHash.make(url, added: .now, progress: progress)
-        guard CopyCheck.Stamp(url) == stamp else { throw RemuxError("The file was changed while it was read.") }
+        let stamp = since ?? CopyCheck.Stamp(url)
+        guard CopyCheck.Stamp(url) == stamp else { throw RemuxError("\(url.lastPathComponent) was changed in the meantime.") }
+        let hash = try await ContentHash.make(copy, added: .now, fromDrive: fromDrive, progress: progress)
+        guard CopyCheck.Stamp(url) == stamp else { throw RemuxError("\(url.lastPathComponent) was changed while it was read.") }
         try Task.checkCancellation()
         // Not stopped halfway when the task is cancelled
         try await Task.detached { try await set(hash.changes, in: url, before) }.value

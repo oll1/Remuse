@@ -117,7 +117,7 @@ func checkRepair(in folder: URL) async throws {
     let unlinked = Library.detailsToCopy(await rows())
     check("folder: MP4 without its origin", unlinked.first?.needsOrigin == true && unlinked.first?.warning == nil, "\(unlinked)")
     guard await ToolStatus.mkvToolNix().works else { return print("  MKVToolNix is missing, so copying to MKVs is not checked") }
-    try await unlinked[0].run(linksOrigin: true)
+    try await unlinked[0].run(linksOrigin: true, addsChecksums: true)
     let rest = Library.detailsToCopy(await rows())
     check("origin: ID stays when details are added", MKVTags.uniqueID(mkv) == id && rest.isEmpty, "\(rest)")
     check("origin: found again", try await Repair.original(of: mp4, among: [other, mkv])?.isSure == true)
@@ -125,7 +125,88 @@ func checkRepair(in folder: URL) async throws {
         let json = try await ProcessRunner.output(merge, ["-J", mkv.path])
         check("origin: the ID that MKVToolNix shows", json.contains("\"segment_uid\": \"\(id ?? "-")\""))
     }
+    try await checkNewChecksums(in: subfolder("checksums"), film: other)
     print("  \(name) done")
+}
+
+/// Checksums that MKVs get while they are converted, or together with the details
+private func checkNewChecksums(in folder: URL, film: URL) async throws {
+    let fm = FileManager.default
+    var s = JobSettings()
+    (s.title, s.year, s.genre, s.audioTrack, s.audioFormat) = ("Rain", "2020", "Drama", 0, .alac)
+    func prepare(_ name: String) throws -> URL {
+        let place = folder.appendingPathComponent(name)
+        try fm.createDirectory(at: place, withIntermediateDirectories: true)
+        let mkv = place.appendingPathComponent("Rain (2020).mkv")
+        try fm.copyItem(at: film, to: mkv)
+        return mkv
+    }
+    func convert(_ mkv: URL, adds: Bool = true, speed: Double? = nil, removes: Bool = false, seconds: Int = 0, info: MediaInfo? = nil, report: @escaping @Sendable (ConversionProgress) -> Void = { _ in }) async throws -> ConversionResult {
+        var known = info
+        if known == nil { known = try await MediaInfo.read(mkv) }
+        var settings = s
+        settings.testSeconds = seconds
+        var converter = Converter(info: known!, settings: settings, outputFolder: mkv.deletingLastPathComponent(), replaceExisting: true, removesOriginal: removes, report: report)
+        (converter.pretendedSpeed, converter.addsChecksums) = (speed, adds)
+        return try await converter.run()
+    }
+    func source(_ mp4: URL) async -> String? { ContentHash.sourceID(await ContentHash.tags(in: mp4)) }
+    let builtIn = MKVTags.uniqueID(film), original = try Data(contentsOf: film), hash = try ContentHash.read(film).hash
+
+    for (name, speed) in [("same drive", nil), ("slow drive", 20)] as [(String, Double?)] {
+        let mkv = try prepare(name), info = try await MediaInfo.read(mkv)
+        let first = try await convert(mkv, speed: speed, info: info), stored = await ContentHash.stored(in: mkv), id = await source(first.file)
+        check("new checksums: in MKV and MP4, \(name)", stored?.id == hash.id && stored?.added != nil && id == hash.id && first.checksumsProblem == nil, "\(first)")
+        let now = try ContentHash.read(mkv).hash
+        check("new checksums: picture and sound are the same, \(name)", now == hash && MKVTags.uniqueID(mkv) == builtIn)
+        // With what was known about the MKV before it had checksums
+        let bytes = try Data(contentsOf: mkv), second = try await convert(mkv, speed: speed, info: info), again = await source(second.file)
+        check("new checksums: only once, \(name)", try Data(contentsOf: mkv) == bytes && again == hash.id && second.checksumsProblem == nil, "\(second)")
+    }
+
+    let off = try prepare("off"), plain = try await convert(off, adds: false), plainID = await source(plain.file)
+    check("new checksums: switched off", try Data(contentsOf: off) == original && plainID == builtIn && plain.checksumsProblem == nil)
+    let short = try prepare("test")
+    _ = try await convert(short, seconds: 1)
+    check("new checksums: not for a test", try Data(contentsOf: short) == original)
+
+    let locked = try prepare("locked")
+    try fm.setAttributes([.posixPermissions: 0o444], ofItemAtPath: locked.path)
+    let kept = try await convert(locked), keptID = await source(kept.file)
+    check("new checksums: write-protected MKV", try Data(contentsOf: locked) == original && keptID == builtIn && kept.checksumsProblem?.contains("write-protected") == true, "\(kept)")
+
+    let changed = try prepare("changed"), old = try await MediaInfo.read(changed)
+    let touched = try await convert(changed, info: old) { if $0.step == "Writing MP4" { try? FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: changed.path) } }
+    let changedID = await source(touched.file)
+    check("new checksums: MKV changed while converting", try Data(contentsOf: changed) == original && changedID == builtIn && touched.checksumsProblem?.contains("changed") == true, "\(touched)")
+
+    let removed = try prepare("removed"), gone = try await convert(removed, removes: true), goneID = await source(gone.file)
+    check("new checksums: original is removed as before", gone.original.isRemoved && !fm.fileExists(atPath: removed.path) && goneID == builtIn, "\(gone)")
+
+    // Pairs that exist already
+    func rows() async -> [Library.Row] { Library.rows([await Library.File.read(off), await Library.File.read(plain.file)]) }
+    let list = Library.detailsToCopy(await rows())
+    check("folder: MKV without checksums", list.count == 1 && list[0].needsChecksums && !list[0].needsOrigin && list[0].warning == nil && list[0].bytes == original.count, "\(list)")
+    try await list[0].run(linksOrigin: true, addsChecksums: false)
+    check("folder: details without checksums", try ContentHash.isStored(in: await MediaInfo.read(off)) == false)
+    let left = Library.detailsToCopy(await rows()), beforeID = await source(plain.file)
+    check("folder: only the checksums are left", left.count == 1 && left[0].changes.isEmpty && left[0].isUseful(linksOrigin: false, addsChecksums: true) && !left[0].isUseful(linksOrigin: true, addsChecksums: false) && beforeID == builtIn, "\(left)")
+    // First without the link, so that it is brought up to date later
+    try await left[0].run(linksOrigin: false, addsChecksums: true)
+    let linked = Library.detailsToCopy(await rows()), sums = await ContentHash.stored(in: off), sameID = await source(plain.file)
+    check("folder: checksums added", sums?.id == hash.id && sameID == builtIn && linked.count == 1 && linked[0].needsOrigin && !linked[0].needsChecksums, "\(linked)")
+    try await linked[0].run(linksOrigin: true, addsChecksums: true)
+    let newID = await source(plain.file), rest = Library.detailsToCopy(await rows())
+    check("folder: MP4 gets the new ID of its MKV", newID == hash.id && rest.isEmpty, "\(rest)")
+
+    try fm.removeItem(at: plain.file)
+    try fm.copyItem(at: kept.file, to: plain.file)
+    try fm.removeItem(at: off)
+    try fm.copyItem(at: film, to: off)
+    try await Library.detailsToCopy(await rows())[0].run(linksOrigin: true, addsChecksums: true)
+    let both = await source(plain.file), nothing = Library.detailsToCopy(await rows())
+    check("folder: everything at once", both == hash.id && nothing.isEmpty, "\(nothing)")
+    try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: locked.path)
 }
 
 private extension MKVTags {

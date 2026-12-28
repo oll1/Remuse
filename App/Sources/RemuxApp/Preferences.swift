@@ -38,6 +38,12 @@ enum Preferences {
         set { UserDefaults.standard.set(newValue, forKey: "addsChecksums") }
     }
 
+    /// For originals that are converted
+    static var addsChecksumsToMKVs: Bool {
+        get { UserDefaults.standard.object(forKey: "addsChecksumsToMKVs") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "addsChecksumsToMKVs") }
+    }
+
     static var addsPoster: Bool {
         get { UserDefaults.standard.bool(forKey: "addsPoster") }
         set { UserDefaults.standard.set(newValue, forKey: "addsPoster") }

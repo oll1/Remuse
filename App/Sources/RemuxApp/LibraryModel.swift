@@ -194,27 +194,39 @@ final class LibraryModel {
     }
 
     /// Title, description, cover and so on from the MP4s to their MKVs, one after the other
-    func copyDetails(_ chosen: [DetailsCopy], linksOrigin: Bool) {
+    func copyDetails(_ chosen: [DetailsCopy], linksOrigin: Bool, addsChecksums: Bool) {
         guard step == nil, !chosen.isEmpty else { return }
         let folders = folders
         (step, note, progress) = (.copying, nil, .init(step: "Starting"))
         task = Task {
             let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Copying details")
             defer { ProcessInfo.processInfo.endActivity(activity) }
-            var done = 0, errors: [String] = [], start = Date.now
+            var done = 0, errors: [String] = []
+            let start = Date.now
+            // Reading for the checksums takes nearly all of the time
+            func weight(_ item: DetailsCopy) -> Double { 5e7 + (addsChecksums && item.needsChecksums ? Double(item.bytes) : 0) }
+            let total = chosen.reduce(0) { $0 + weight($1) }
+            var before = 0.0
             for (n, item) in chosen.enumerated() where !Task.isCancelled {
-                progress = .timed("\(n + 1) of \(chosen.count)", item.mkv.lastPathComponent, Double(n) / Double(chosen.count), since: start)
+                let step = "\(n + 1) of \(chosen.count)", name = item.mkv.lastPathComponent, first = before, share = weight(item)
+                before += share
+                progress = .timed(step, name, first / total, since: start)
                 // The queue may be converting or updating one of them right now
                 let busy = queue?.items.contains { $0.isWorking && [item.mkv, item.mp4, $0.replaces].contains($0.url) } == true
                 if busy { errors.append("\(item.mkv.lastPathComponent): the queue is working on it."); continue }
-                do { try await item.run(linksOrigin: linksOrigin); done += 1 } catch {
+                do {
+                    try await item.run(linksOrigin: linksOrigin, addsChecksums: addsChecksums) { value in
+                        Task { @MainActor in if self.step == .copying, self.progress.step == step { self.progress = .timed(step, name, (first + value * share) / total, since: start) } }
+                    }
+                    done += 1
+                } catch {
                     if !Task.isCancelled { errors.append("\(item.mkv.lastPathComponent): \(error.localizedDescription)") }
                 }
             }
             let isStopped = Task.isCancelled
             guard self.folders == folders, step == .copying else { return }
             step = nil
-            read(note: (["\(isStopped ? "Stopped. " : "")Details copied to \(done) MKV\(done == 1 ? "" : "s")."] + errors.prefix(10) + (errors.count > 10 ? ["\(errors.count - 10) more problems"] : [])).joined(separator: "\n"))
+            read(note: (["\(isStopped ? "Stopped. " : "")\(done) MKV\(done == 1 ? "" : "s") updated."] + errors.prefix(10) + (errors.count > 10 ? ["\(errors.count - 10) more problems"] : [])).joined(separator: "\n"))
         }
     }
 

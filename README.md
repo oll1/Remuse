@@ -114,7 +114,7 @@ Drop in a folder to get all videos in one list, with score, sound and problems. 
 
 - rename MP4s to fit their details, with a preview and undo
 - add everything without an MP4 to the queue
-- copy titles, descriptions and covers from the MP4s to their MKVs
+- copy titles, descriptions and covers from the MP4s to their MKVs, and add checksums
 - check files for damage, and [help repair them](#repair-what-is-damaged)
 
 <p align="center">
@@ -139,7 +139,7 @@ Drives age, and copies go wrong without a warning. A film can have broken spots 
 - **Fast:** checksums use XXH3 with 128 bits. The speed of the drive is usually the limit, not the Mac.
 - **Unique ID:** made from all checksums with SHA-256. Two MP4s with the same ID have the same picture and sound, whatever they are called. Each MP4 also stores the ID of its MKV as "Source Unique ID", so you always know where it came from.
 
-New MP4s get their checksums while converting, and older ones with an update. MKVs get them with a click in the Info view, or right after ripping if you turn it on. Subtitles are not covered.
+New MP4s get their checksums while converting, and older ones with an update. MKVs without checksums get them when they are converted, which changes only their tags and can be turned off. The Info view adds them to a single MKV or a whole folder, and new rips can get them right away. This needs MKVToolNix. Subtitles are not covered.
 
 ### Repair what is damaged
 
