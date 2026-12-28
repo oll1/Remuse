@@ -84,16 +84,33 @@ Progress is shown on the Dock icon and the Touch Bar.
 ## Look into files
 
 <p align="center">
-  <img src="docs/info-view.png" width="800" alt="The Info view comparing two files of the same episode, with a verdict, quality scores and marked differences">
+  <img src="docs/info-view.png" width="800" alt="The Info view comparing two files of the same film, with a verdict, quality scores and marked differences">
   <br>
-  <em>The same episode from a disc and from the web (example data). The score says which one to keep, and why.</em>
+  <em>The same film from a disc and from the web (example data). The score says which one to keep, and why.</em>
 </p>
 
 **One file:** video, HDR type, Dolby Vision layers, audio, subtitles and chapters, a quality score from 0 to 100, signs of re-encoding, and whether it plays on Apple devices. "Worth a look" lists what is missing or odd, and Remuse can repair some of it.
 
-**Two files:** differences are marked, so you can decide which one to keep. "Compare Every Frame" checks whether picture and sound are bit-identical. "Picture" shows the same frame of both files side by side or split, and saves it as a PNG with the file names and times.
+**Two files:** differences are marked, so you can decide which one to keep. "Compare Every Frame" checks whether picture and sound are bit-identical.
 
-**A folder or a whole library:** all videos in one list, with score, sound and problems. Remuse finds missing episodes and copies, and can:
+### Compare the picture
+
+<p align="center">
+  <img src="docs/picture-view.png" width="800" alt="The Picture view: one frame from two files, split by a line through a face. The left half is sharp, the right half is blurred by compression">
+  <br>
+  <em>One frame, two files, enlarged twice: sharp on the left of the line, strongly compressed on the right (example data).<br>Picture: <a href="https://durian.blender.org">Sintel</a>, © Blender Foundation, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a></em>
+</p>
+
+Numbers only say so much, so look for yourself. "Picture" shows the same moment of both files:
+
+- **Split** puts both on top of each other. Drag the line across the picture to see what changes. **Side by Side** shows them next to each other.
+- **Zoom** up to 8× and drag the picture to any detail.
+- **Step** through the video frame by frame. If one file starts later, shift it until the scenes match.
+- **Save** the comparison as a PNG in full size, with the file names and times.
+
+### Check a whole library
+
+Drop in a folder to get all videos in one list, with score, sound and problems. Remuse finds missing episodes and copies, and can:
 
 - rename MP4s to fit their details, with a preview and undo
 - add everything without an MP4 to the queue
