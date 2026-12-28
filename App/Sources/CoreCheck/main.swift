@@ -1586,27 +1586,6 @@ print("Remembered corrections")
 }
 try await part25()
 
-print("Old name")
-@MainActor func part26() async throws {
-    let old = file("old name"), new = file("new name"), suite = "CoreCheck-\(UUID().uuidString)"
-    try fm.createDirectory(at: old, withIntermediateDirectories: true)
-    try Data("1".utf8).write(to: old.appendingPathComponent("a"))
-    OldName.moveFolder(from: old, to: new)
-    check("folder is moved", !fm.fileExists(atPath: old.path) && fm.fileExists(atPath: new.appendingPathComponent("a").path))
-    try fm.createDirectory(at: old, withIntermediateDirectories: true)
-    OldName.moveFolder(from: old, to: new)
-    check("existing folder is kept", fm.fileExists(atPath: old.path) && fm.fileExists(atPath: new.appendingPathComponent("a").path))
-    let settings = UserDefaults(suiteName: suite)!
-    defer { settings.removePersistentDomain(forName: suite) }
-    settings.set("new", forKey: "a")
-    OldName.copySettings(["a": "old", "b": true], to: settings)
-    check("settings are copied, newer ones win", settings.string(forKey: "a") == "new" && settings.bool(forKey: "b"))
-    settings.removeObject(forKey: "b")
-    OldName.copySettings(["b": true], to: settings)
-    check("settings are copied only once", settings.object(forKey: "b") == nil)
-}
-try await part26()
-
 print(failures == 0 ? "All checks passed" : "\(failures) checks failed")
 try? fm.removeItem(at: dir)
 exit(failures == 0 ? 0 : 1)

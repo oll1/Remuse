@@ -362,7 +362,6 @@ Check what is listed before deleting it.
 | Releases are compared by the date of their commit | Versions contain a commit and can't be sorted. `build.sh` writes the date into the app |
 | The app only tells about new versions and doesn't install them | Replacing itself would need more code or an extra framework |
 | The app is signed with Developer ID when `build.sh` finds the profile and certificate, otherwise for this Mac only | iCloud Keychain needs the profile. Without a developer account the app still works, but each Mac has its own TMDB key |
-| The old name RemuxToMp4 is only left in `OldName.swift` and `build.sh` | The app moves its data folder and TMDB key to the new name and copies the settings when it is first opened. `build.sh` removes the old app. |
 
 ## Open points
 

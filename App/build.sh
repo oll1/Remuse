@@ -126,7 +126,7 @@ else
 fi
 codesign --verify --deep --strict "$app"
 mkdir -p build
-rm -rf "$final" build/RemuxToMp4.app  # the second one is the name before December 25, 2026
+rm -rf "$final"
 mv "$app" "$final"
 # Makes macOS read the icon again
 touch "$final"

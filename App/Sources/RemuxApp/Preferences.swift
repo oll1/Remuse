@@ -121,7 +121,7 @@ enum Preferences {
         var found = read(syncedItem)
         // Without a key from another Mac, or in an app that is only signed for this Mac
         if !syncsKey || found == .missing {
-            found = readLocalKey()
+            found = read(localItem)
             // Only removed here when it can be read from the synced keychain
             if syncsKey, case .found(let key) = found, saveSynced(key), read(syncedItem) == found { deleteLocalKey() }
         }
@@ -144,7 +144,7 @@ enum Preferences {
             return true
         }
         deleteLocalKey()
-        return SecItemAdd(localItem().merging([kSecValueData as String: Data(key.utf8)]) { $1 } as CFDictionary, nil) == errSecSuccess
+        return SecItemAdd(localItem.merging([kSecValueData as String: Data(key.utf8)]) { $1 } as CFDictionary, nil) == errSecSuccess
     }
 
     /// iCloud Keychain needs an app signed with a provisioning profile, see build.sh.
@@ -155,22 +155,13 @@ enum Preferences {
         func exists(_ item: [String: Any]) -> Bool { SecItemCopyMatching(item as CFDictionary, nil) == errSecSuccess }
         let entry = "\(service) (\(account))"
         if syncsKey, exists(syncedItem) { return ("iCloud Keychain", entry) }
-        return exists(localItem()) ? ("Login keychain of this Mac", entry) : nil
+        return exists(localItem) ? ("Login keychain of this Mac", entry) : nil
     }
 
     private static func read(_ item: [String: Any]) -> KeyStatus {
         var result: CFTypeRef?
         let status = SecItemCopyMatching(item.merging([kSecReturnData as String: true]) { $1 } as CFDictionary, &result)
         return KeyStatus(status, result as? Data)
-    }
-
-    private static func readLocalKey() -> KeyStatus {
-        let found = read(localItem())
-        guard found == .missing else { return found }
-        // Saved before the app was renamed
-        let new = [kSecAttrService as String: service, kSecAttrLabel as String: service]
-        let status = SecItemUpdate(localItem(OldName.name) as CFDictionary, new as CFDictionary)
-        return status == errSecSuccess ? read(localItem()) : KeyStatus(status, nil)
     }
 
     private static func saveSynced(_ key: String) -> Bool {
@@ -180,18 +171,16 @@ enum Preferences {
         return status == errSecItemNotFound && SecItemAdd(syncedItem.merging(data) { $1 } as CFDictionary, nil) == errSecSuccess
     }
 
-    private static func deleteLocalKey() {
-        for name in [service, OldName.name] { SecItemDelete(localItem(name) as CFDictionary) }
-    }
+    private static func deleteLocalKey() { SecItemDelete(localItem as CFDictionary) }
 
     nonisolated private static let service = "Remuse"
     private static let account = "TMDB API key"
     /// In the login keychain of this Mac
-    private static func localItem(_ service: String = service) -> [String: Any] {
+    private static var localItem: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
     }
     /// In iCloud Keychain. It stays on this Mac when that is turned off.
     private static var syncedItem: [String: Any] {
-        localItem().merging([kSecAttrSynchronizable as String: true, kSecUseDataProtectionKeychain as String: true]) { $1 }
+        localItem.merging([kSecAttrSynchronizable as String: true, kSecUseDataProtectionKeychain as String: true]) { $1 }
     }
 }

@@ -37,7 +37,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var dockIcon: DockIcon?
 
     override init() {
-        OldName.moveData()
         model = QueueModel()
         super.init()
     }
