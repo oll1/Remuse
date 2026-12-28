@@ -69,6 +69,51 @@ enum Drive {
         return true
     }
 
+    /// Returns the checksum of what was read, if wanted
+    @discardableResult static func copy(_ source: URL, to target: URL, step: String, withChecksum: Bool = false, report: @escaping @Sendable (ConversionProgress) -> Void) async throws -> Data? {
+        let start = Date()
+        let copying = Task.detached { () throws -> Data? in
+            guard FileManager.default.createFile(atPath: target.path, contents: nil) else {
+                throw RemuxError("Cannot write to \(target.deletingLastPathComponent().path)")
+            }
+            let input = try FileHandle(forReadingFrom: source), output = try FileHandle(forWritingTo: target)
+            defer { try? input.close(); try? output.close() }
+            let total = Double(try input.seekToEnd())
+            try input.seek(toOffset: 0)
+            var done = 0.0, shown = Date.distantPast
+            let hash = XXH3(), hashing = DispatchGroup()
+            while try autoreleasepool(invoking: {
+                guard let data = try input.read(upToCount: 8 << 20), !data.isEmpty else { return false }
+                // While writing, so it takes no extra time
+                if withChecksum { DispatchQueue.global(qos: .userInitiated).async(group: hashing) { hash.update(data: data) } }
+                defer { hashing.wait() }
+                try output.write(contentsOf: data)
+                done += Double(data.count)
+                return true
+            }) {
+                try Task.checkCancellation()
+                if Date().timeIntervalSince(shown) > 0.25 {
+                    shown = Date()
+                    let rate = done / 1e6 / max(0.001, shown.timeIntervalSince(start))
+                    report(.timed(step, String(format: "%.2f of %.2f GB · %.0f MB/s", done / 1e9, total / 1e9, rate), done / max(1, total), since: start))
+                }
+            }
+            try output.synchronize()
+            try output.close()
+            // Asks the drive, so a copy that was cut off is noticed
+            let size = try FileManager.default.attributesOfItem(atPath: target.path)[.size] as? Int64
+            guard done == total, size == Int64(total) else { throw RemuxError("The copy is incomplete.") }
+            guard try looksSame(source, target) else { throw RemuxError("The copy differs from the file it was made from. Check the drive and the network.") }
+            return withChecksum ? hash.value() : nil
+        }
+        return try await withTaskCancellationHandler { try await copying.value } onCancel: { copying.cancel() }
+    }
+
+    static func freeSpace(_ folder: URL) -> (bytes: Int64, volume: String) {
+        let v = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey, .volumeNameKey])
+        return (max(v?.volumeAvailableCapacityForImportantUsage ?? 0, Int64(v?.volumeAvailableCapacity ?? 0)), v?.volumeName ?? folder.path)
+    }
+
     /// Reads parts of the file itself, so the network, the drive and the cable all count. Takes about a second on a slow drive.
     static func speed(of file: URL) async throws -> Double {
         let measuring = Task.detached { () throws -> Double in

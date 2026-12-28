@@ -25,7 +25,7 @@ final class LibraryModel {
     /// Files that were read, and all files
     private(set) var done = 0
     private(set) var total = 0
-    enum Step { case searching, reading, asking, checking, renaming }
+    enum Step { case searching, reading, asking, checking, renaming, copying }
     /// Nil when nothing is going on
     private(set) var step: Step?
     private(set) var note: String?
@@ -38,7 +38,10 @@ final class LibraryModel {
     var isRenaming = false
     /// The last renaming, to undo it
     private(set) var renamed: [Renaming] = []
-    /// While looking for damage
+    /// MKVs that can get the details of their MP4
+    private(set) var copies: [DetailsCopy] = []
+    var isCopying = false
+    /// While looking for damage or copying details
     private(set) var progress = ConversionProgress(step: "")
 
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -63,6 +66,7 @@ final class LibraryModel {
         (folders, files, rows, selection, step, note) = ([], [], [], [], nil, nil)
         (filter, done, total) = (.all, 0, 0)
         (renamings, renamed, isRenaming, episodes) = ([], [], false, [:])
+        (copies, isCopying) = ([], false)
     }
 
     func stop() { task?.cancel() }
@@ -70,7 +74,7 @@ final class LibraryModel {
     /// Files that did not change are not read again
     func read(note: String? = nil) {
         task?.cancel()
-        renamings = []
+        (renamings, copies) = ([], [])
         let folders = folders, known = Dictionary(files.map { ($0.url, $0) }) { a, _ in a }
         (step, self.note, done, total) = (.searching, note, 0, 0)
         task = Task {
@@ -102,6 +106,7 @@ final class LibraryModel {
             let rows = rows, names = await Task.detached { rows.compactMap(\.renaming) }.value
             guard !Task.isCancelled else { return ended(folders) }
             renamings = names
+            copies = Library.detailsToCopy(rows)
             step = nil
         }
     }
@@ -187,6 +192,37 @@ final class LibraryModel {
             read(note: (["\(result.done.count) file\(result.done.count == 1 ? "" : "s") renamed."] + errors).joined(separator: "\n"))
         }
     }
+
+    /// Title, description, cover and so on from the MP4s to their MKVs, one after the other
+    func copyDetails(_ chosen: [DetailsCopy], linksOrigin: Bool) {
+        guard step == nil, !chosen.isEmpty else { return }
+        let folders = folders
+        (step, note, progress) = (.copying, nil, .init(step: "Starting"))
+        task = Task {
+            let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Copying details")
+            defer { ProcessInfo.processInfo.endActivity(activity) }
+            var done = 0, errors: [String] = [], start = Date.now
+            for (n, item) in chosen.enumerated() where !Task.isCancelled {
+                progress = .timed("\(n + 1) of \(chosen.count)", item.mkv.lastPathComponent, Double(n) / Double(chosen.count), since: start)
+                // The queue may be converting or updating one of them right now
+                let busy = queue?.items.contains { $0.isWorking && [item.mkv, item.mp4, $0.replaces].contains($0.url) } == true
+                if busy { errors.append("\(item.mkv.lastPathComponent): the queue is working on it."); continue }
+                do { try await item.run(linksOrigin: linksOrigin); done += 1 } catch {
+                    if !Task.isCancelled { errors.append("\(item.mkv.lastPathComponent): \(error.localizedDescription)") }
+                }
+            }
+            let isStopped = Task.isCancelled
+            guard self.folders == folders, step == .copying else { return }
+            step = nil
+            read(note: (["\(isStopped ? "Stopped. " : "")Details copied to \(done) MKV\(done == 1 ? "" : "s")."] + errors.prefix(10) + (errors.count > 10 ? ["\(errors.count - 10) more problems"] : [])).joined(separator: "\n"))
+        }
+    }
+
+    /// A file was replaced. When something is going on, it is seen the next time.
+    func repaired() { if isOpen, step == nil { read() } }
+
+    /// Files that may be the origin or a backup of this one
+    func candidates(for url: URL) -> [URL] { Library.related(files, to: url) }
 
     /// Completely checked files are left out for this long, so that a stopped check goes on where it was
     static let pause = 14

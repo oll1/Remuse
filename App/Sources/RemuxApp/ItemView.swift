@@ -166,7 +166,7 @@ struct ItemView: View {
                     }
                 }
                 LabeledContent("Name", value: item.settings.problem == nil ? item.settings.fileName : "–")
-                Toggle("Only convert the first 60 seconds (test)", isOn: Binding { item.settings.testSeconds > 0 } set: { item.settings.testSeconds = $0 ? 60 : 0 })
+                Toggle("Only convert the first 60 seconds (test)", isOn: Binding { item.settings.testSeconds > 0 } set: { item.settings.testSeconds = $0 ? 60 : 0 }).disabled(item.replaces != nil)
             }
     }
 
@@ -351,6 +351,7 @@ struct StatusBanner: View {
                         .font(.callout)
                     check
                     if let error = item.posterError { Text("Without the poster: \(error)").font(.callout).foregroundStyle(.orange) }
+                    if let old = result.replaced { Text(old == .inTrash ? "It took the place of the damaged file, which is in the Trash" : old == .deleted ? "It took the place of the damaged file, which was deleted. Its drive has no Trash" : "It took the place of the damaged file, which could not be removed and is next to it").font(.callout).foregroundStyle(.secondary) }
                     if let text = result.original.text { Text(text).font(.callout).foregroundStyle(.secondary) }
                 }
                 Spacer()
@@ -375,7 +376,24 @@ struct StatusBanner: View {
                 .frame(maxWidth: .infinity, alignment: .leading).padding()
         case .reading: ProgressView("Reading file…").padding()
         case .ready:
-            if let file = item.existing {
+            if let file = item.replaces {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label("Repairs \(file.lastPathComponent)", systemImage: "bandage")
+                        Text("The details and tracks are those of the damaged MP4. Press Start to convert it again. The new file takes its place, and only then the damaged one goes to the Trash.")
+                            .font(.callout).foregroundStyle(.secondary)
+                        if item.isMissingTracks {
+                            Label("Not every audio or subtitle track of the MP4 was found in this file. Please check the choice below.", systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange)
+                        }
+                        if item.info?.hasIntactChecksums == false {
+                            Text("This MKV has no checksums, so Remuse compares the new picture with the checksums of the MP4 where possible.").font(.callout).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+                }
+                .padding()
+            } else if let file = item.existing {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
                         Label("Already converted", systemImage: "checkmark.circle")

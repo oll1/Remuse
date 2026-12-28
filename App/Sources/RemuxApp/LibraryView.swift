@@ -21,6 +21,7 @@ struct LibraryView: View {
             }
         }
         .sheet(isPresented: $library.isRenaming) { RenameView(library: library) }
+        .sheet(isPresented: $library.isCopying) { CopyDetailsView(library: library) }
     }
 
     private var header: some View {
@@ -44,7 +45,7 @@ struct LibraryView: View {
                         ProgressView(value: Double(library.done), total: Double(max(1, library.total))).frame(width: 160)
                         Text("\(library.done) of \(library.total) files read").monospacedDigit()
                     case .asking: ProgressView().controlSize(.small); Text("Asking TMDB for the episodes…")
-                    case .checking:
+                    case .checking, .copying:
                         ProgressView(value: library.progress.fraction).frame(width: 160)
                         Text(library.progress.step + (library.progress.secondsLeft.map { " · \(formatDuration($0)) left" } ?? "")).monospacedDigit().fixedSize()
                         Text(library.progress.detail).lineLimit(1).truncationMode(.middle)
@@ -91,6 +92,7 @@ struct LibraryView: View {
                     model.tab = .convert
                 }
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(files.map(\.url)) }
+                if files.count == 1, files[0].damage != nil { Button("Repair…") { model.repair.open(files[0].url) }.disabled(library.step != nil) }
                 Divider()
                 Button("Quick Check for Damage") { library.checkDamage(full: false, only: ids) }.disabled(library.step != nil)
                 Button("Full Check for Damage") { library.checkDamage(full: true, only: ids) }.disabled(library.step != nil)
@@ -114,6 +116,9 @@ struct LibraryView: View {
                     }
                 }
                 HStack {
+                    if file.damage != nil {
+                        Button("Repair…", systemImage: "bandage") { model.repair.open(file.url) }.disabled(library.step != nil).help("From a backup, or by converting the MKV again")
+                    }
                     Button("Show Info") { model.info.show([file.url]) }
                     if let pair = library.toCompare([row.id]) { Button("Compare Copies") { model.info.show(pair) } }
                     if row.problems.contains(where: \.canBeFixed) {
@@ -147,6 +152,7 @@ struct LibraryView: View {
 /// Everything that can be done with the whole list
 struct LibraryActions: View {
     @Bindable var library: LibraryModel
+    let hasMKVTools: Bool
 
     var body: some View {
         let episodes = library.withoutMP4(episodes: true).count, movies = library.withoutMP4(episodes: false).count
@@ -156,6 +162,9 @@ struct LibraryActions: View {
             Divider()
             Button("Add \(episodes) Episode\(episodes == 1 ? "" : "s") without an MP4 to the Queue") { library.convert(episodes: true) }.disabled(episodes == 0)
             Button("Add \(movies) Movie\(movies == 1 ? "" : "s") without an MP4 to the Queue") { library.convert(episodes: false) }.disabled(movies == 0)
+            Divider()
+            Button("Copy Details to \(library.copies.count) MKV\(library.copies.count == 1 ? "" : "s")…") { library.isCopying = true }.disabled(library.copies.isEmpty || !hasMKVTools)
+                .help(hasMKVTools ? "Title, description, cover and so on, from the MP4s to their MKVs" : "Needs MKVToolNix, which can be installed in Terminal with “brew install mkvtoolnix”")
             Divider()
             Button("Quick Check for Damage") { library.checkDamage(full: false) }
             Button("Full Check for Damage (reads everything)") { library.checkDamage(full: true) }
@@ -201,5 +210,54 @@ struct RenameView: View {
         .padding()
         .frame(width: 680, height: 460)
         .onAppear { chosen = Set(library.renamings.filter { !$0.isUnsure }.map(\.id)) }
+    }
+}
+
+/// Which MKVs get what, before anything is changed
+struct CopyDetailsView: View {
+    let library: LibraryModel
+    @State private var chosen: Set<URL> = []
+    @State private var linksOrigin = true
+    @Environment(\.dismiss) private var dismiss
+
+    /// Without the switch, there is nothing to do for some
+    private var items: [DetailsCopy] { library.copies.filter { linksOrigin || !$0.changes.isEmpty } }
+
+    var body: some View {
+        let selected = items.filter { chosen.contains($0.id) }
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Copy Details to MKVs").font(.headline)
+            Text("The MKVs get the details of their MP4s. What they have already is replaced. Picture and sound are not changed.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            List(items) { item in
+                Toggle(isOn: Binding { chosen.contains(item.id) } set: { on in if on { chosen.insert(item.id) } else { chosen.remove(item.id) } }) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.mkv.lastPathComponent)
+                        Text("from \(item.mp4.lastPathComponent)").foregroundStyle(.secondary)
+                        Text(item.changes.isEmpty ? "Only the origin is stored in the MP4" : item.changes.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
+                        if let warning = item.warning { Label(warning, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.orange) }
+                    }
+                    .padding(.vertical, 3)
+                }
+            }
+            if library.copies.contains(where: \.needsOrigin) {
+                Toggle(isOn: $linksOrigin) {
+                    Text("Also store in the MP4s which MKV they belong to")
+                    Text("The unique ID of the MKV shows later where an MP4 comes from, and finds the right MKV for a repair.")
+                }
+            }
+            HStack {
+                Button(selected.count == items.count ? "Select None" : "Select All") { chosen = selected.count == items.count ? [] : Set(items.map(\.id)) }
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Copy to \(selected.count) MKV\(selected.count == 1 ? "" : "s")") {
+                    dismiss()
+                    library.copyDetails(selected, linksOrigin: linksOrigin)
+                }
+                .keyboardShortcut(.defaultAction).disabled(selected.isEmpty)
+            }
+        }
+        .padding()
+        .frame(width: 680, height: 500)
+        .onAppear { chosen = Set(library.copies.filter { $0.warning == nil }.map(\.id)) }
     }
 }

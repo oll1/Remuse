@@ -71,6 +71,9 @@ public struct ContentHash: Sendable, Equatable {
     }
     /// The ID to remember in an MP4 that is made from this file. Nil when it has none, or its checksums are damaged.
     static func reliableID(_ tags: [String: String]) -> String? { ContentHash(tags: tags).flatMap { $0.isBroken ? nil : storedID(tags) } }
+    /// What an MP4 remembers about the file it is made from. Without checksums in it, this is the ID that every MKV has.
+    static func originID(_ info: MediaInfo) -> String? { reliableID(info.tags) ?? MKVTags.uniqueID(info.url) }
+    static func originID(of mkv: URL) async -> String? { reliableID(await tags(in: mkv)) ?? MKVTags.uniqueID(mkv) }
     init?(tags: [String: String]) {
         self.init(Self.text(in: tags))
         // Until December 27, 2026, the audio tracks were not sorted for the ID
@@ -101,14 +104,18 @@ public struct ContentHash: Sendable, Equatable {
 
     /// What the file says about itself. Nil for files without it, also those of other programs.
     public static func stored(in url: URL) async -> ContentHash? {
-        guard Metadata.isSupported(url) || MKVTags.isSupported(url), let tool = try? Tools.locate("ffprobe") else { return nil }
-        guard let text = try? await ProcessRunner.output(tool, ["-v", "error", "-show_entries", "format_tags=\(tag),\(idTag)", "-of", "default=nw=1", url.path]) else { return nil }
+        ContentHash(tags: await tags(in: url))
+    }
+    /// Only those of Remuse. Empty when the file can't be read.
+    static func tags(in url: URL) async -> [String: String] {
+        guard Metadata.isSupported(url) || MKVTags.isSupported(url), let tool = try? Tools.locate("ffprobe") else { return [:] }
+        guard let text = try? await ProcessRunner.output(tool, ["-v", "error", "-show_entries", "format_tags=\(tags.joined(separator: ","))", "-of", "default=nw=1", url.path]) else { return [:] }
         // Such as "TAG:REMUSE_ID=…"
         let tags = text.split(whereSeparator: \.isNewline).compactMap { line -> (String, String)? in
             guard let at = line.firstIndex(of: "=") else { return nil }
             return (String(line[..<at].dropFirst(4)), line[line.index(after: at)...].trimmingCharacters(in: .whitespaces))
         }
-        return ContentHash(tags: Dictionary(tags, uniquingKeysWith: { a, _ in a }))
+        return Dictionary(tags, uniquingKeysWith: { a, _ in a })
     }
 
     // MARK: Reading
@@ -185,6 +192,7 @@ public struct ContentHash: Sendable, Equatable {
     }
     private func places(_ now: ContentHash) -> [Int?] { places(Array(now.kinds.dropFirst()), hashes: now.audio) }
 
+    public func isDamaged(_ now: ContentHash) -> Bool { isSame(now) == false }
     /// Nil when it can't be said, because the stored checksums are damaged.
     /// Audio tracks that another program removed or added are no damage.
     func isSame(_ now: ContentHash) -> Bool? {
@@ -215,4 +223,8 @@ public struct ContentHash: Sendable, Equatable {
         if isBroken { lines.append(.init(text: "The checksums in the file don't fit their unique ID, so a part of them is damaged.", isSame: false)) }
         return lines
     }
+}
+
+extension MediaInfo {
+    public var hasIntactChecksums: Bool { ContentHash.reliableID(tags) != nil }
 }

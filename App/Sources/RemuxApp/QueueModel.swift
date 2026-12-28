@@ -138,6 +138,12 @@ final class QueueItem: Identifiable {
     var needsChecksums: Bool { onlyUpdates && addsChecksums && info != nil && !hasChecksums }
     /// Why the MP4 was made without the poster
     var posterError: String?
+    /// The damaged MP4 whose place the new one takes
+    var replaces: URL?
+    /// The cover of the damaged MP4
+    @ObservationIgnored var oldCover: Poster?
+    /// A track of the damaged MP4 was not found in the original
+    var isMissingTracks = false
     /// Ripped to be converted, without pressing Start
     var convertsByItself = false
     var isReady: Bool { state == .ready && (onlyUpdates ? hasUpdates : problem == nil && existing == nil) }
@@ -166,6 +172,7 @@ final class QueueModel {
     let info = InfoModel()
     let tools = ToolsModel()
     let updates = UpdateModel()
+    let repair = RepairModel()
     /// Applies to all files
     var replaceExisting = Preferences.replaceExisting { didSet { Preferences.replaceExisting = replaceExisting } }
     /// Applies to all files
@@ -203,6 +210,7 @@ final class QueueModel {
     @ObservationIgnored private var posters: [String: Task<Poster, Error>] = [:]
     /// Episodes of a series load it only once
     private func poster(for item: QueueItem) async throws -> Poster? {
+        if item.replaces != nil { return item.oldCover }
         guard item.needsPoster else { return nil }
         if item.usesCover, let cover = try? await Poster.inside(item.url) { return cover }
         guard let path = item.found?.poster, !path.isEmpty else { return nil }
@@ -229,6 +237,7 @@ final class QueueModel {
         watch()
         watchLengths()
         info.library.queue = self
+        repair.queue = self
     }
 
     // MARK: Files that were converted before
@@ -243,7 +252,7 @@ final class QueueModel {
 
     /// Nil when it doesn't matter whether the MP4 exists
     private func target(of item: QueueItem) -> QueueItem.Target? {
-        guard item.state == .ready, !item.onlyUpdates, item.problem == nil, !replaceExisting else { return nil }
+        guard item.state == .ready, !item.onlyUpdates, item.problem == nil, !replaceExisting, item.replaces == nil else { return nil }
         return .init(settings: item.settings, folder: folder(for: item), useSeasonFolders: useSeasonFolders)
     }
 
@@ -300,6 +309,26 @@ final class QueueModel {
             }
             await Task.yield()
         }
+    }
+
+    /// Puts the MKV of a damaged MP4 into the queue, with the details and tracks of the MP4
+    func convertAgain(_ damaged: URL, from original: URL) async throws {
+        let url = original.standardizedFileURL
+        if let old = items.first(where: { $0.url == url }) {
+            guard !old.isWorking, old.fullCheck != .waiting else { throw RemuxError("The queue is working on this MKV. Try again when it is finished.") }
+            remove(old)
+        }
+        async let one = MediaInfo.read(damaged), two = MediaInfo.read(url)
+        let (mp4, mkv) = try await (one, two)
+        if let problem = mkv.videoProblem { throw RemuxError(problem) }
+        let cover = mp4.hasCover ? try? await Poster.inside(damaged) : nil, item = QueueItem(url: url), same = Repair.settings(of: mp4, for: mkv)
+        (item.info, item.settings, item.replaces, item.oldCover, item.isMissingTracks) = (mkv, same.settings, damaged, cover, !same.isComplete)
+        item.checkedTracks = Set(mkv.subtitles.map(\.id).filter { item.store.load(track: $0) != nil })
+        item.outputFolder = damaged.deletingLastPathComponent()
+        item.state = .ready
+        items.append(item)
+        selection = item.id
+        tab = .convert
     }
 
     /// Files that could not be read while ffmpeg was missing
@@ -451,7 +480,7 @@ final class QueueModel {
     // MARK: Audio tracks of several files
 
     func othersForAudio(_ item: QueueItem) -> [QueueItem] {
-        items.filter { $0.id != item.id && $0.canBeFilled && !$0.onlyUpdates && ($0.info?.audio.count ?? 0) > 1 }
+        items.filter { $0.id != item.id && $0.canBeFilled && !$0.onlyUpdates && $0.replaces == nil && ($0.info?.audio.count ?? 0) > 1 }
     }
     private func extraAudio(of item: QueueItem, in other: QueueItem) -> Set<Int> {
         let extra = item.info?.audio.filter { item.settings.audioTracks.dropFirst().contains($0.id) } ?? []
@@ -469,7 +498,7 @@ final class QueueModel {
 
     func itemsBelow(_ item: QueueItem) -> [QueueItem] {
         guard let i = items.firstIndex(where: { $0.id == item.id }) else { return [] }
-        return items[(i + 1)...].filter { $0.state == .ready && !$0.onlyUpdates }
+        return items[(i + 1)...].filter { $0.state == .ready && !$0.onlyUpdates && $0.replaces == nil }
     }
 
     /// Season sets: same series, season and folder for all files below, episodes counted up
@@ -668,7 +697,8 @@ final class QueueModel {
     }
 
     private func findDetails(_ item: QueueItem) async {
-        guard let key = Preferences.tmdbKey, item.settings.problem == nil else { return }
+        // Everything comes from the damaged MP4
+        guard item.replaces == nil, let key = Preferences.tmdbKey, item.settings.problem == nil else { return }
         let s = item.settings
         if item.onlyUpdates || item.inMKV != nil, item.tmdbID == nil {
             // Nothing is missing, or it could be a private video that only has the same name as a movie
@@ -864,13 +894,19 @@ final class QueueModel {
         item.posterError = nil
         do { poster = try await self.poster(for: item) } catch { item.posterError = error.localizedDescription }
         for track in item.checkedTracks { checked[track] = item.store.load(track: track) }
-        let converter = Converter(
+        var converter = Converter(
             info: info, settings: item.settings, outputFolder: folder(for: item), replaceExisting: replaceExisting,
             removesOriginal: Preferences.removeOriginal, checksCopy: Preferences.checkCopies,
             useSeasonFolders: useSeasonFolders, checkedSubtitles: checked, poster: poster
         ) { progress in Task { @MainActor in if item.state == .running { item.progress = progress } } }
+        converter.replaces = item.replaces
         do {
             let result = try await converter.run()
+            if item.replaces != nil {
+                // Another conversion would be an ordinary one
+                item.replaces = nil
+                self.info.repaired(result.file)
+            }
             if result.copyCheck != nil { item.fullCheck = .waiting }
             item.state = .done(result)
         }

@@ -109,6 +109,20 @@ final class InfoModel {
         }
     }
 
+    /// The file was replaced by an undamaged one
+    func repaired(_ url: URL) {
+        if let file = files.first(where: { Original.isSameFile($0.url, url) || $0.url.path == url.path }) {
+            if work == .verifying { stop() }
+            forget()
+            file.task?.cancel()
+            (file.report, file.error, file.isReading) = (nil, nil, true)
+            file.read()
+        }
+        library.repaired()
+    }
+    /// Those that don't fit their checksums
+    var damaged: [InfoFile] { files.filter { file in file.report.map { r in r.contentHash.flatMap { h in r.currentHash.map { h.isDamaged($0) } } ?? false } ?? false } }
+
     func close(_ file: InfoFile) {
         if file.progress != nil || [.comparing, .verifying, .adding, .copying].contains(work) { stop() }
         forget()

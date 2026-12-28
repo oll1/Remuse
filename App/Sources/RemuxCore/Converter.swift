@@ -48,6 +48,8 @@ public struct ConversionResult: Sendable, Equatable {
     public var original = Original.kept
     /// To be run when there is time for it, only for a file that was copied to another drive
     public var copyCheck: CopyCheck?
+    /// What happened to the damaged MP4 that was replaced
+    public var replaced: Original?
 }
 
 /// Not a failure: there is nothing to do
@@ -74,6 +76,8 @@ public struct Converter: Sendable {
     let report: @Sendable (ConversionProgress) -> Void
     /// For checks: acts as if the original and the MP4 were on another drive with this speed in MB/s
     var pretendedSpeed: Double?
+    /// A damaged MP4 whose place the new one takes, whatever its name is. The original is then checked before, and never removed.
+    public var replaces: URL?
 
     public init(
         info: MediaInfo, settings: JobSettings, outputFolder: URL, replaceExisting: Bool, removesOriginal: Bool = false, checksCopy: Bool = false, useSeasonFolders: Bool = false, checkedSubtitles: [Int: [SubtitleCue]] = [:], poster: Poster? = nil,
@@ -102,9 +106,10 @@ public struct Converter: Sendable {
     /// Converts the file and compares the finished MP4 with the original.
     public func run() async throws -> ConversionResult {
         if let problem = info.videoProblem ?? settings.problem { throw RemuxError(problem) }
-        let output = Self.output(settings, in: outputFolder, useSeasonFolders: useSeasonFolders), folder = output.deletingLastPathComponent()
+        if replaces != nil, settings.testSeconds > 0 { throw RemuxError("A test with the first seconds can't replace a whole file.") }
+        let output = replaces ?? Self.output(settings, in: outputFolder, useSeasonFolders: useSeasonFolders), folder = output.deletingLastPathComponent()
         if output.standardizedFileURL == info.url.standardizedFileURL || Original.isSameFile(output, info.url) { throw RemuxError("The output would replace the source file.") }
-        if fm.fileExists(atPath: output.path) && !replaceExisting { throw AlreadyConverted(file: output) }
+        if fm.fileExists(atPath: output.path) && !replaceExisting && replaces == nil { throw AlreadyConverted(file: output) }
         var isFolder: ObjCBool = false
         guard fm.fileExists(atPath: outputFolder.path, isDirectory: &isFolder), isFolder.boolValue else {
             throw RemuxError("The folder \(outputFolder.path) does not exist. Is the network drive connected?")
@@ -136,7 +141,15 @@ public struct Converter: Sendable {
         if plan.copiesOriginal {
             try fm.createDirectory(at: download, withIntermediateDirectories: true)
             source.url = download.appendingPathComponent(info.url.lastPathComponent)
-            try await copy(info.url, to: source.url, step: "Copying original to this Mac")
+            try await Drive.copy(info.url, to: source.url, step: "Copying original to this Mac", report: report)
+        }
+
+        // Copying a damaged picture would go unnoticed, because the MP4 is only compared with this file
+        let damaged = replaces == nil ? nil : await ContentHash.stored(in: output)
+        if replaces != nil, let stored = ContentHash(tags: info.tags) {
+            let start = Date()
+            let now = try await stored.current(source.url) { [report] in report(.timed("Checking the original", "", $0, since: start)) }
+            guard stored.isSame(now) == true else { throw RemuxError("The MKV is damaged as well, so nothing was changed. A backup copy is needed.") }
         }
 
         let subtitles = try await exportSubtitles(of: source, to: work)
@@ -165,12 +178,21 @@ public struct Converter: Sendable {
         if !quality.isDifferent {
             // Mostly still in the memory of this Mac
             let start = Date()
-            try await ContentHash.make(target, fromDrive: false) { [report] in report(.timed("Storing checksums", "", $0, since: start)) }.write(to: target, source: ContentHash.reliableID(info.tags))
+            let hash = try await ContentHash.make(target, fromDrive: false) { [report] in report(.timed("Storing checksums", "", $0, since: start)) }
+            // Without checksums in the MKV, only those of the damaged MP4 tell whether the picture is still the same
+            if let damaged, !damaged.isBroken, damaged.kind == hash.kind, damaged.video != hash.video, !keepsDolbyVision, ContentHash(tags: info.tags) == nil {
+                throw RemuxError("The picture is not the one the damaged MP4 had at first. This MKV is another version, or damaged as well. Nothing was changed.")
+            }
+            try hash.write(to: target, source: ContentHash.originID(info))
         }
         let size = Self.size(target)
         var checksum: Data?
-        if plan.writesLocally { checksum = try await copy(target, to: partial, step: "Copying to destination", withChecksum: checksCopy) }
+        if plan.writesLocally { checksum = try await Drive.copy(target, to: partial, step: "Copying to destination", withChecksum: checksCopy || replaces != nil, report: report) }
 
+        if replaces != nil {
+            if let checksum { try await check(partial, checksum) }
+            return ConversionResult(file: output, quality: quality, replaced: try Repair.exchange(output, with: partial))
+        }
         if fm.fileExists(atPath: output.path) {
             guard replaceExisting else { throw AlreadyConverted(file: output) }
             _ = try fm.replaceItemAt(output, withItemAt: partial)
@@ -211,7 +233,7 @@ public struct Converter: Sendable {
         }
         return Drive.plan(
             original: isOriginalElsewhere, output: isOutputElsewhere, sameDrive: sameDrive, readsTwice: readsTwice, speed: speed,
-            size: Int64((try info.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0), free: Self.freeSpace(work).bytes)
+            size: Int64((try info.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0), free: Drive.freeSpace(work).bytes)
     }
 
     /// Chosen tracks in the order of the MP4
@@ -297,6 +319,15 @@ public struct Converter: Sendable {
         }
     }
 
+    /// Reads all of a file back from its drive
+    private func check(_ file: URL, _ checksum: Data) async throws {
+        let start = Date(), size = Double(max(1, Self.size(file) ?? 1))
+        let reading = Task.detached { [report] in try Drive.checksum(of: file) { report(.timed("Checking the copy", "", Double($0) / size, since: start)) } }
+        let found = try await withTaskCancellationHandler { try await reading.value } onCancel: { reading.cancel() }
+        try Task.checkCancellation()
+        guard found == checksum else { throw RemuxError("The new MP4 was not stored correctly on its drive, so the damaged one was kept. Check the drive.") }
+    }
+
     private func verify(_ file: URL) async throws {
         report(.init(step: "Checking result", fraction: 1))
         let result = try await MediaInfo.read(file)
@@ -315,55 +346,10 @@ public struct Converter: Sendable {
         return QualityCheck(original: try QualityCheck.read(original), copy: try QualityCheck.read(result), info: info, settings: settings)
     }
 
-    /// Returns the checksum of what was read, if wanted
-    @discardableResult private func copy(_ source: URL, to target: URL, step: String, withChecksum: Bool = false) async throws -> Data? {
-        let start = Date()
-        let copying = Task.detached { [report] () throws -> Data? in
-            guard FileManager.default.createFile(atPath: target.path, contents: nil) else {
-                throw RemuxError("Cannot write to \(target.deletingLastPathComponent().path)")
-            }
-            let input = try FileHandle(forReadingFrom: source), output = try FileHandle(forWritingTo: target)
-            defer { try? input.close(); try? output.close() }
-            let total = Double(try input.seekToEnd())
-            try input.seek(toOffset: 0)
-            var done = 0.0, shown = Date.distantPast
-            let hash = XXH3(), hashing = DispatchGroup()
-            while try autoreleasepool(invoking: {
-                guard let data = try input.read(upToCount: 8 << 20), !data.isEmpty else { return false }
-                // While writing, so it takes no extra time
-                if withChecksum { DispatchQueue.global(qos: .userInitiated).async(group: hashing) { hash.update(data: data) } }
-                defer { hashing.wait() }
-                try output.write(contentsOf: data)
-                done += Double(data.count)
-                return true
-            }) {
-                try Task.checkCancellation()
-                if Date().timeIntervalSince(shown) > 0.25 {
-                    shown = Date()
-                    let rate = done / 1e6 / max(0.001, shown.timeIntervalSince(start))
-                    report(.timed(step, String(format: "%.2f of %.2f GB · %.0f MB/s", done / 1e9, total / 1e9, rate), done / max(1, total), since: start))
-                }
-            }
-            try output.synchronize()
-            try output.close()
-            // Asks the drive, so a copy that was cut off is noticed
-            let size = try FileManager.default.attributesOfItem(atPath: target.path)[.size] as? Int64
-            guard done == total, size == Int64(total) else { throw RemuxError("The copy is incomplete.") }
-            guard try Drive.looksSame(source, target) else { throw RemuxError("The copy differs from the file it was made from. Check the drive and the network.") }
-            return withChecksum ? hash.value() : nil
-        }
-        return try await withTaskCancellationHandler { try await copying.value } onCancel: { copying.cancel() }
-    }
-
-    private static func freeSpace(_ folder: URL) -> (bytes: Int64, volume: String) {
-        let v = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey, .volumeNameKey])
-        return (max(v?.volumeAvailableCapacityForImportantUsage ?? 0, Int64(v?.volumeAvailableCapacity ?? 0)), v?.volumeName ?? folder.path)
-    }
-
     private func checkSpace(_ folder: URL) throws {
         guard settings.testSeconds == 0 else { return }
         let needed = Int64((try info.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-        let (free, volume) = Self.freeSpace(folder)
+        let (free, volume) = Drive.freeSpace(folder)
         if free > 0 && free < needed {
             let f = ByteCountFormatter()
             throw RemuxError("Not enough space on \(volume): \(f.string(fromByteCount: needed)) needed, \(f.string(fromByteCount: free)) free.")

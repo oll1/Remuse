@@ -68,7 +68,7 @@ public struct FileReport: Sendable {
         let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? nil
         async let start = try? beginning(of: url)
         async let kinds = Metadata.isSupported(url) ? try? ContentHash.kinds(of: url) : nil
-        return try await parse(Data(all.utf8), frame: Data((first ?? "").utf8), start: start ?? Data(), bytes: bytes, url: url, kinds: kinds ?? [])
+        return try await parse(Data(all.utf8), frame: Data((first ?? "").utf8), start: start ?? Data(), bytes: bytes, url: url, kinds: kinds ?? [], matroskaID: MKVTags.uniqueID(url))
     }
 
     /// The first frame as it is stored, where encoders leave their name
@@ -118,7 +118,7 @@ public struct FileReport: Sendable {
         var streams: [Stream]?, format: Format?, chapters: [Chapter]?, frames: [Frame]?
     }
 
-    static func parse(_ data: Data, frame: Data = Data(), start: Data = Data(), bytes: Int64?, url: URL, kinds: [String] = []) throws -> FileReport {
+    static func parse(_ data: Data, frame: Data = Data(), start: Data = Data(), bytes: Int64?, url: URL, kinds: [String] = [], matroskaID: String? = nil) throws -> FileReport {
         let probe = try JSONDecoder().decode(Probe.self, from: data), streams = probe.streams ?? []
         let isPicture = { (s: Probe.Stream) in s.disposition?["attached_pic"] == 1 }
         guard let v = streams.first(where: { $0.codec_type == "video" && !isPicture($0) }) else { throw RemuxError("No video track found.") }
@@ -162,7 +162,7 @@ public struct FileReport: Sendable {
             ("Container", container.contains("matroska") ? "Matroska (MKV)" : container.contains("mp4") ? "MP4" : container == "mpegts" ? "Blu-ray stream (M2TS)" : container),
             ("Size", bytes.map(Self.size)), ("Length", length > 0 ? formatDuration(length) : nil), ("Bit rate", rate(bytes)),
             ("Title", tags["title"]), ("Created at", tags["creation_time"].map(Self.localTime)), ("Created by", tags["encoder"]),
-            ("Cover picture", streams.contains(where: isPicture) ? "Yes" : nil), ("Checksums", ContentHash.origin(tags)), ("Unique ID", ContentHash.storedID(tags)), ("ID of the original", ContentHash.sourceID(tags)),
+            ("Cover picture", streams.contains(where: isPicture) ? "Yes" : nil), ("Checksums", ContentHash.origin(tags)), ("Unique ID", ContentHash.storedID(tags)), (Self.matroskaLabel, matroskaID), (Self.originLabel, ContentHash.sourceID(tags)),
         ])
 
         let codec = v.codec_name ?? "", width = v.width ?? 0, height = v.height ?? 0
@@ -403,12 +403,16 @@ public struct FileReport: Sendable {
         }
     }
     private static let checksum = "Checksum ("
+    /// The first one is what MediaInfo shows as "Unique ID"
+    static let matroskaLabel = "ID of the MKV", originLabel = "ID of the original"
     /// Says when the file next to it is the one that this one was made from
     private func general(next other: FileReport?, _ side: String) -> [Row] {
         general.map { row in
-            guard row.label == "ID of the original", let id = other?.general.first(where: { $0.label == "Unique ID" })?.value else { return row }
+            // The other file may only have the ID of the other kind, which says nothing
+            guard row.label == Self.originLabel, let ids = other?.ids.filter({ $0.count == row.value.count }), !ids.isEmpty else { return row }
             var row = row
-            row.note = .init(text: row.value == id ? "Made from the file on the \(side)" : "Not made from the file on the \(side)", isSame: row.value == id)
+            let isOrigin = ids.contains(row.value)
+            row.note = .init(text: isOrigin ? "Made from the file on the \(side)" : "Not made from the file on the \(side)", isSame: isOrigin)
             return row
         }
     }
@@ -450,7 +454,7 @@ public struct FileReport: Sendable {
             return Section(title: title, lines: labels.map { label in
                 let first = row(a, label), second = row(b, label), l = first?.value, r = second?.value
                 // A file without checksums says nothing about its content
-                let isUnknown = (label.hasPrefix("Checksum") || label == "Unique ID" || label == "ID of the original") && (l == nil || r == nil)
+                let isUnknown = (label.hasPrefix("Checksum") || label == "Unique ID" || label == Self.originLabel || label == Self.matroskaLabel) && (l == nil || r == nil)
                 return Line(label: label, left: l, right: r, isDifferent: isPair && l != r && !isUnknown && (!isMissing || label == "Track"), leftNote: first?.note, rightNote: second?.note)
             }, isMissing: isMissing)
         }

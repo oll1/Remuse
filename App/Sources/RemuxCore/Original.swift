@@ -26,7 +26,7 @@ public enum Original: Sendable, Equatable {
     }
 
     /// Also with another spelling ("movie.mp4" and "Movie.mp4") or through a link
-    static func isSameFile(_ a: URL, _ b: URL) -> Bool {
+    public static func isSameFile(_ a: URL, _ b: URL) -> Bool {
         func id(_ url: URL) -> [NSObject]? {
             // Made anew, because URLs remember these values
             let v = try? URL(fileURLWithPath: url.resolvingSymlinksInPath().path).resourceValues(forKeys: [.fileResourceIdentifierKey, .volumeIdentifierKey])
@@ -37,8 +37,10 @@ public enum Original: Sendable, Equatable {
         return a == b
     }
 
+    /// Replaced while checking, so that the checks leave nothing in the Trash
+    nonisolated(unsafe) static var trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
     /// Network drives usually have no Trash. Only then the file is deleted at once.
-    static func remove(_ file: URL, trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) -> Original {
+    static func remove(_ file: URL, trash: (URL) throws -> Void = trash) -> Original {
         do {
             do { try trash(file); return .inTrash } catch CocoaError.featureUnsupported {
                 try FileManager.default.removeItem(at: file)

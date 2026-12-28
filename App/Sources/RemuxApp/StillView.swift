@@ -21,6 +21,11 @@ final class StillModel {
     private(set) var error: String?
     private(set) var isLoading = false
     private(set) var isSaving = false
+    /// While looking for the same scene in the right file
+    private(set) var searchStep: String?
+    /// What came out of it
+    private(set) var searchResult: (text: String, isFound: Bool)?
+    @ObservationIgnored private var search: Task<Void, Never>?
     /// Of the split view
     @ObservationIgnored var viewSize = CGSize.zero
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -33,7 +38,44 @@ final class StillModel {
 
     func clear() {
         task?.cancel()
+        search?.cancel()
+        (searchStep, searchResult) = (nil, nil)
         (time, shift, pictures, error, isLoading, zoom) = (nil, 0, [], nil, false, 1)
+    }
+
+    // MARK: The same scene
+
+    /// Finds out how much later or earlier the scene is in the right file
+    func findScene(_ files: [FileReport]) {
+        guard files.count > 1, let time, searchStep == nil else { return }
+        (searchStep, searchResult) = ("Starting…", nil)
+        let expected = shift
+        search = Task {
+            do {
+                let found = try await SceneMatch.find(files[0], at: time, in: files[1], expected: expected) { step in
+                    Task { @MainActor in if self.searchStep != nil { self.searchStep = step } }
+                }
+                guard !Task.isCancelled else { return }
+                searchStep = nil
+                guard let found else {
+                    searchResult = ("This scene was not found in the right file. Another one may work.", false)
+                    return
+                }
+                // While searching, the slider may have been moved
+                show(files, at: self.time ?? time, shift: found)
+                searchResult = (abs(found) < 0.04 ? "Same place in both files" : "\(Self.text(abs(found))) \(found > 0 ? "later" : "earlier") in the right file", true)
+            } catch {
+                guard !Task.isCancelled else { return }
+                (searchStep, searchResult) = (nil, (error.localizedDescription, false))
+            }
+        }
+    }
+    func stopSearch() {
+        search?.cancel()
+        searchStep = nil
+    }
+    private static func text(_ seconds: Double) -> String {
+        seconds < 60 ? String(format: "%.2f s", seconds) : String(format: "%d min %.2f s", Int(seconds) / 60, seconds.truncatingRemainder(dividingBy: 60))
     }
 
     // MARK: Saving
@@ -75,6 +117,8 @@ final class StillModel {
         let time = min(max(0, new), max(0, first.duration - 0.5))
         self.time = time
         if let newShift { shift = newShift }
+        // Still true at another time, but not after moving the right file by hand
+        if newShift != nil { searchResult = nil }
         let times = [time, time + shift]
         task?.cancel()
         isLoading = true
@@ -199,14 +243,15 @@ struct StillView: View {
                     .pickerStyle(.segmented).labelsHidden().fixedSize().help("Zoom. Drag the picture to move it.")
                 if isPair {
                     HStack(spacing: 4) {
-                        Text("Right file").foregroundStyle(.secondary)
+                        Text("Right file").foregroundStyle(.secondary).fixedSize()
                         shift("−1 s", -1)
                         shift("−1", -frame)
-                        Text(String(format: "%+.2f s", stills.shift)).monospacedDigit().frame(width: 66)
+                        Text(String(format: "%+.2f s", stills.shift)).monospacedDigit().fixedSize().frame(minWidth: 66)
                         shift("+1", frame)
                         shift("+1 s", 1)
                     }
                     .help("When the scene starts earlier or later in the right file. −1 and +1 are single frames.")
+                    .disabled(stills.searchStep != nil)
                 }
                 Spacer()
                 if stills.isLoading || stills.isSaving { ProgressView().controlSize(.small) }
@@ -214,8 +259,19 @@ struct StillView: View {
                 else if let isSame = stills.isSameFrame {
                     Label(isSame ? "Identical frame" : "Different frame", systemImage: isSame ? "checkmark.circle.fill" : "notequal.circle.fill").foregroundStyle(isSame ? .green : .orange)
                 }
+                if isPair {
+                    if stills.searchStep != nil { Button("Stop") { stills.stopSearch() } } else {
+                        Button("Find Scene", systemImage: "sparkle.magnifyingglass") { stills.findScene(files) }.disabled(stills.time == nil || files.count < 2)
+                            .help("Finds this scene in the right file, for example when a version has a different intro. Looks up to an hour away.")
+                    }
+                }
                 Button("Save Picture…") { stills.save(info.files.map(\.url)) }.disabled(!stills.canSave)
                     .help("Save this view as a PNG in full size, with the names of the files above and the times below it")
+            }
+            if let step = stills.searchStep {
+                HStack { ProgressView().controlSize(.small); Text(step) }.foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+            } else if let result = stills.searchResult {
+                Label(result.text, systemImage: result.isFound ? "checkmark.circle.fill" : "questionmark.circle").foregroundStyle(result.isFound ? .green : .orange).frame(maxWidth: .infinity, alignment: .leading)
             }
             if files.contains(where: \.needsDolbyColors) {
                 note("Dolby Vision profile 5 is shown with wrong colors here, because it has no normal picture.")

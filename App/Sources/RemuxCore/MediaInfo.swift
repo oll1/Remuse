@@ -176,7 +176,7 @@ public struct MediaInfo: Sendable {
         guard !audio.isEmpty else { throw RemuxError("No audio track found.") }
 
         var subtitles = streams.filter { $0.codec_type == "subtitle" }.enumerated().map { i, s in
-            let title = s.tags?["title"] ?? ""
+            let title = s.tags?["title"] ?? s.tags?["name"] ?? ""
             return SubtitleTrack(
                 id: i, codec: s.codec_name ?? "", language: s.tags?["language"] ?? "", title: title,
                 isSigns: s.disposition?["forced"] == 1 || ["sign", "song", "forced"].contains { title.localizedCaseInsensitiveContains($0) },

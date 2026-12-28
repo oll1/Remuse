@@ -32,6 +32,7 @@ struct InfoView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .sheet(isPresented: Binding { model.repair.damaged != nil } set: { if !$0 { model.repair.close() } }) { RepairView(repair: model.repair) }
         .contentShape(Rectangle())
         .overlay {
             if isDropTarget { RoundedRectangle(cornerRadius: 8).strokeBorder(.tint, lineWidth: 3).padding(4).allowsHitTesting(false) }
@@ -47,7 +48,7 @@ struct InfoView: View {
                     Button("Back to the List", systemImage: "list.bullet") { info.closeFiles() }.help("Back to the list of the folder")
                 }
                 if info.library.isOpen, info.files.isEmpty {
-                    LibraryActions(library: info.library)
+                    LibraryActions(library: info.library, hasMKVTools: model.tools.mkvToolNix?.works == true)
                     Button("Copy List", systemImage: "doc.on.doc") { info.library.copyText() }.help("Copy the list as text, which can be pasted into a table").disabled(info.library.rows.isEmpty)
                     Button("Check Again", systemImage: "arrow.clockwise") { info.library.read() }.help("Look for new and changed files").disabled(info.library.step != nil)
                 }
@@ -125,6 +126,10 @@ struct InfoView: View {
                     Image(systemName: line.isSame ? "checkmark.circle.fill" : "notequal.circle.fill").foregroundStyle(line.isSame ? .green : .orange)
                 }
                 .font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(info.damaged) { file in
+                Button(info.files.count > 1 ? "Repair \(file.url.lastPathComponent)…" : "Repair…", systemImage: "bandage") { model.repair.open(file.url) }
+                    .help("From a backup, or by converting the MKV again").disabled(info.work != nil)
             }
             if let error = info.checkError { Text(error).font(.callout).foregroundStyle(.red).textSelection(.enabled) }
             if info.work != nil {

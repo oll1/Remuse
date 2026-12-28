@@ -17,18 +17,34 @@ func fails(_ name: String, containing text: String, _ body: () async throws -> V
 }
 
 let fm = FileManager.default
+Original.trash = { try FileManager.default.removeItem(at: $0) }
 func differences(_ a: Data, _ b: Data) -> Int { zip(a, b).count { $0 != $1 } }
 let dir = fm.temporaryDirectory.appendingPathComponent("CoreCheck-\(UUID().uuidString)")
 try fm.createDirectory(at: dir, withIntermediateDirectories: true)
 defer { try? fm.removeItem(at: dir) }
 func file(_ name: String) -> URL { dir.appendingPathComponent(name) }
 
-// Only one part, while working on it: swift run CoreCheck details
-if CommandLine.arguments.contains("details") {
-    try await checkMKVDetails(in: file("details"))
+// Only one part, while working on it: swift run CoreCheck details (or repair, scenes)
+let parts: [(name: String, run: (URL) async throws -> Void)] = [("details", checkMKVDetails), ("repair", checkRepair), ("scenes", checkScenes)]
+if case let chosen = parts.filter({ CommandLine.arguments.contains($0.name) }), !chosen.isEmpty {
+    for part in chosen { try await part.run(file(part.name)) }
     print("\(failures) checks failed")
     try? fm.removeItem(at: dir)
     exit(failures == 0 ? 0 : 1)
+}
+
+if let i = CommandLine.arguments.firstIndex(of: "TRYSCENE") {
+    let a = CommandLine.arguments[(i + 1)...].map { $0 }, l = try await FileReport.read(URL(fileURLWithPath: a[0])), r = try await FileReport.read(URL(fileURLWithPath: a[1]))
+    for t in a[2...].compactMap(Double.init) {
+        let start = Date()
+        do {
+            let s = try await SceneMatch.find(l, at: t, in: r)
+            var same = "-"
+            if let s { let x = try await Still.read(l, at: t), y = try await Still.read(r, at: t + s); same = "\(x.checksum == y.checksum)" }
+            print("t \(t) shift \(String(describing: s)) same \(same) in \(Date().timeIntervalSince(start))")
+        } catch { print("t \(t) \(error.localizedDescription)") }
+    }
+    exit(0)
 }
 
 // MARK: Suggestions from file names
@@ -645,6 +661,8 @@ try await checkDoviTool(in: file("dovi"))
 print("Checksums in MKVs")
 try await checkMKVs(in: file("mkv"))
 try await checkMKVDetails(in: file("details"))
+try await checkRepair(in: file("repair"))
+try await checkScenes(in: file("scenes"))
 try await checkMKVReader(source.url, "source of a conversion")
 
 // MARK: Installed programs

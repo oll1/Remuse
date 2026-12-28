@@ -105,7 +105,7 @@ Numbers only say so much, so look for yourself. "Picture" shows the same moment 
 
 - **Split** puts both on top of each other. Drag the line across the picture to see what changes. **Side by Side** shows them next to each other.
 - **Zoom** up to 8× and drag the picture to any detail.
-- **Step** through the video frame by frame. If one file starts later, shift it until the scenes match.
+- **Step** through the video frame by frame. If one file has a different intro, **Find Scene** lines up both by itself, up to an hour apart.
 - **Save** the comparison as a PNG in full size, with the file names and times.
 
 ### Check a whole library
@@ -114,7 +114,8 @@ Drop in a folder to get all videos in one list, with score, sound and problems. 
 
 - rename MP4s to fit their details, with a preview and undo
 - add everything without an MP4 to the queue
-- check files for damage
+- copy titles, descriptions and covers from the MP4s to their MKVs
+- check files for damage, and help repair them
 
 ## Find damage years later
 
@@ -130,9 +131,11 @@ Drives age, and copies go wrong without a warning. A film can have broken spots 
 - **Details can change:** a new title, poster or file name doesn't affect the checksums. Tracks that another program moved are still recognized.
 - **They travel with the file,** so it can be checked on any Mac, even after moving it to another drive.
 - **Fast:** checksums use XXH3 with 128 bits. The speed of the drive is usually the limit, not the Mac.
-- **Unique ID:** made from all checksums with SHA-256. Two MP4s with the same ID have the same picture and sound, whatever they are called.
+- **Unique ID:** made from all checksums with SHA-256. Two MP4s with the same ID have the same picture and sound, whatever they are called. Each MP4 also stores the ID of the MKV it was made from.
 
-New MP4s get their checksums while converting, and older ones with an update. MKVs get them with a click in the Info view, or right after ripping if you turn it on. A check shows damage but can't repair it, so keep a backup of what matters to you. Subtitles are not covered.
+New MP4s get their checksums while converting, and older ones with an update. MKVs get them with a click in the Info view, or right after ripping if you turn it on. Subtitles are not covered.
+
+**Repair:** Remuse can put back a backup copy, which it recognizes even under another name, or convert the MKV again with the same details and tracks. The damaged file is only replaced once the new one was checked. For this you need the MKV or a backup, so keep one of what matters to you.
 
 ## Limits
 
