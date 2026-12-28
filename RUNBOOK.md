@@ -379,3 +379,9 @@ Check what is listed before deleting it.
 - **Find duplicates by ID:** files with identical picture and sound, even with other names or on other drives. Only reads the tags, so it is fast. Files without checksums are not found.
 - **Protect the subtitles too:** a checksum for the subtitle tracks, which may contain corrections made by hand. They are not covered now.
 - **Cast, rating and studio tags:** only those that the TV app or Infuse really show. Waits for the result of the test file.
+- **Check the backup:** compare the library with a backup drive and show which files are missing there, damaged or older. Files are matched by their Unique ID, so renamed ones are found too. A quick look only reads the tags, finding damage means reading the files completely.
+- **Repair MKVs too:** repairing only works for MP4s now. A damaged MKV with checksums could be restored from a backup in the same way.
+- **History of conversions:** what was converted and when, the size before and after, and the result of the comparison. Kept after quitting.
+- **Estimate before starting:** how long the queue will take and how much space the MP4s need, with a warning when the drive will be too full. Could learn from the speed of earlier conversions.
+- **Rip several discs in a row:** eject a finished disc, wait for the next one and go on with the right episodes. Includes the idea to eject the disc after ripping.
+- **Rename to match Plex or Infuse:** a choice of naming styles for the names of a whole folder, with a preview and undo. Remuse can rename files already.
