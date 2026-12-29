@@ -360,6 +360,7 @@ Check what is listed before deleting it.
 | `CoreCheck` instead of XCTest | XCTest needs the full Xcode |
 | One release for Apple silicon and Intel | Each Mac runs its own version. Two releases would only save about half of an 8 MB download, and people could pick the wrong one |
 | Releases are compared by the date of their commit | Versions contain a commit and can't be sorted. `build.sh` writes the date into the app |
+| The view icons (Convert, Rip, Info) are at the left instead of the middle, for now | All buttons of the Info view fit in the smallest window. Only `ContentView.swift` was changed for this, in commit `0340212`. To go back: `git revert 0340212`. If that reports a conflict, compare with the tag `icons-in-the-middle`, the last version before the change |
 | The app only tells about new versions and doesn't install them | Replacing itself would need more code or an extra framework |
 | The app is signed with Developer ID when `build.sh` finds the profile and certificate, otherwise for this Mac only | iCloud Keychain needs the profile. Without a developer account the app still works, but each Mac has its own TMDB key |
 

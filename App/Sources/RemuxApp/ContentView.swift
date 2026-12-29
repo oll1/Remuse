@@ -29,6 +29,7 @@ struct ContentView: View {
     }
 }
 
+/// At the left since December 29, 2026. How to put it back in the middle: "Decisions" in RUNBOOK.md
 struct TabPicker: View {
     @Bindable var model: QueueModel
 
