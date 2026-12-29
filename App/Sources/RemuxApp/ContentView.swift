@@ -21,18 +21,25 @@ struct ContentView: View {
             }
         }
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                Picker("View", selection: $model.tab) {
-                    Image(systemName: "film.stack").accessibilityLabel("Convert").tag(QueueModel.Tab.convert)
-                    Image(systemName: "opticaldisc").accessibilityLabel("Rip").tag(QueueModel.Tab.rip)
-                    Image(systemName: "info.circle").accessibilityLabel("Info").tag(QueueModel.Tab.info)
-                }
-                .pickerStyle(.segmented)
-                .help("Convert files (⌘1), rip a disc (⌘2) or look into files and compare them (⌘3)")
-            }
+            // Next to the sidebar button in the Convert view, see QueueView
+            if model.tab != .convert { ToolbarItem(placement: .navigation) { TabPicker(model: model) } }
         }
         .modifier(HiddenTitle())
         .frame(minWidth: 760, minHeight: 480)
+    }
+}
+
+struct TabPicker: View {
+    @Bindable var model: QueueModel
+
+    var body: some View {
+        Picker("View", selection: $model.tab) {
+            Image(systemName: "film.stack").accessibilityLabel("Convert").tag(QueueModel.Tab.convert)
+            Image(systemName: "opticaldisc").accessibilityLabel("Rip").tag(QueueModel.Tab.rip)
+            Image(systemName: "info.circle").accessibilityLabel("Info").tag(QueueModel.Tab.info)
+        }
+        .pickerStyle(.segmented)
+        .help("Convert files (⌘1), rip a disc (⌘2) or look into files and compare them (⌘3)")
     }
 }
 
@@ -78,9 +85,10 @@ struct OtherWork: View {
 struct QueueView: View {
     @Bindable var model: QueueModel
     @State private var isDropTarget = false
+    @State private var columns = NavigationSplitViewVisibility.all
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columns) {
             List(selection: $model.selection) {
                 ForEach(model.items) { item in
                     QueueRow(item: item)
@@ -99,7 +107,12 @@ struct QueueView: View {
                 }
             }
             .onDeleteCommand { if let item = model.selected { model.remove(item) } }
-            .navigationSplitViewColumnWidth(min: 240, ideal: 300)
+            // With less, the view picker doesn't fit above the list
+            .navigationSplitViewColumnWidth(min: 270, ideal: 300)
+            .toolbar {
+                // Extra space to move it further left pushes it out of the toolbar
+                if columns != .detailOnly { ToolbarItem { TabPicker(model: model) } }
+            }
         } detail: {
             if let item = model.selected {
                 ItemView(model: model, item: item).id(item.id)
@@ -121,6 +134,8 @@ struct QueueView: View {
             return true
         } isTargeted: { isDropTarget = $0 }
         .toolbar {
+            // Without the sidebar, its place is in the window
+            if columns == .detailOnly { ToolbarItem(placement: .navigation) { TabPicker(model: model) } }
             // The window design before macOS 26 puts the buttons right next to the view picker. ToolbarSpacer ends up on the wrong side of it.
             ToolbarItem { Spacer() }
             ToolbarItemGroup {
