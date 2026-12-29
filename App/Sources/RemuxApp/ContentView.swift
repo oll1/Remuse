@@ -2,6 +2,7 @@ import RemuxCore
 import SwiftUI
 
 /// Converting, ripping and looking into files, each with its own view
+/// The view icons are at the left since December 29, 2026. How to put them back in the middle: "Decisions" in RUNBOOK.md
 struct ContentView: View {
     @Bindable var model: QueueModel
 
@@ -29,7 +30,6 @@ struct ContentView: View {
     }
 }
 
-/// At the left since December 29, 2026. How to put it back in the middle: "Decisions" in RUNBOOK.md
 struct TabPicker: View {
     @Bindable var model: QueueModel
 
