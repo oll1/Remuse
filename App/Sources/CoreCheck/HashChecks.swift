@@ -115,6 +115,28 @@ func checkStoredHashes(_ output: URL, source: URL, in folder: URL) async throws 
     check("hash: added to a finished MP4", ContentHash.isStored(in: with) && with.tags["genre"] == "Drama 2" && added?.video == stored.video && added?.audio == stored.audio && added?.added?.count == 10, "\(String(describing: added))")
     let size1 = CopyCheck.Stamp(old)?.size, again = try await Metadata.update(old, [], addsChecksums: true)
     check("hash: not added twice", again.tags == with.tags && CopyCheck.Stamp(old)?.size == size1)
+    func idLine(_ report: FileReport) -> FileReport.Line? { FileReport.sections(report, nil).first { $0.title == "General" }?.lines.first { $0.label == "Unique ID" } }
+    // Apple's list with the cast
+    let list = "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>cast</key><array><dict><key>name</key><string>Ann &amp; Co</string></dict><dict><key>name</key><string>Ben</string></dict></array><key>studio</key><string>Harbor</string><key>year</key><integer>7</integer></dict></plist>"
+    let entries = FileReport.appleList("itunmovi", list)?.map { "\($0.label)=\($0.value)" }
+    check("list: entries of iTunMOVI", entries == ["iTunMOVI › Studio=Harbor", "iTunMOVI › Cast=Ann & Co, Ben", "iTunMOVI › Year=7"], "\(entries ?? [])")
+    check("list: other tags stay text", FileReport.appleList("iTunMOVI", "<plist>") == nil && FileReport.appleList("comment", list) == nil)
+    let line = FileReport.Line(label: "iTunMOVI › Cast", left: "Ben", right: nil, isDifferent: false)
+    check("list: name of an entry", line.parent == "iTunMOVI" && line.name == "Cast" && idLine(report)?.parent == nil && idLine(report)?.name == "Unique ID")
+    // From the Info view: only the ID and the checksums
+    try fresh("")
+    let bare = try await FileReport.read(old), bareInfo = try await MediaInfo.read(old)
+    check("id: row without an ID", bare.canGetID && idLine(bare) != nil && idLine(bare)?.left == nil && !report.canGetID && idLine(report)?.left == stored.id)
+    try fm.setAttributes([.posixPermissions: 0o444], ofItemAtPath: old.path)
+    await fails("id: write-protected file", containing: "write-protected") { try await ContentHash.add(to: old) }
+    try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: old.path)
+    try await ContentHash.add(to: old)
+    let filled = try await FileReport.read(old), filledInfo = try await MediaInfo.read(old), sums2 = try await ContentHash.stored(in: old)?.check(old) ?? []
+    let others = filledInfo.tags.filter { !ContentHash.tags.contains($0.key) } == bareInfo.tags.filter { !ContentHash.tags.contains($0.key) }
+    check("id: calculated and filled in", idLine(filled)?.left == stored.id && !filled.canGetID && others && filledInfo.audio == bareInfo.audio && !sums2.isEmpty && sums2.allSatisfy(\.isSame))
+    try fresh("v3 xxh3-128 converted video=damaged")
+    let broken = try await FileReport.read(old)
+    check("id: not for damaged checksums", !broken.canGetID && idLine(broken) != nil)
     // Cut off: nothing may be stored
     try fresh("")
     let cut = try FileHandle(forUpdating: old), places = try MP4Index.tracks(in: MP4Index.read(cut).0)

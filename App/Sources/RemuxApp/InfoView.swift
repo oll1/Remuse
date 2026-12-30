@@ -184,8 +184,12 @@ struct InfoView: View {
                             if section.title == FileReport.dolbyTitle, info.files.count > 1 { measuring(info.files[1]) }
                         }
                         .padding(.bottom, 4)
-                        ForEach(section.lines) { line in
-                            Divider()
+                        ForEach(Array(section.lines.enumerated()), id: \.element.id) { n, line in
+                            if let parent = line.parent, n == 0 || section.lines[n - 1].parent != parent {
+                                Divider()
+                                Text(parent).foregroundStyle(.secondary).padding(.vertical, 5)
+                            }
+                            Divider().padding(.leading, line.parent == nil ? 0 : 16)
                             row(line)
                         }
                     }
@@ -239,17 +243,34 @@ struct InfoView: View {
         let isMarked = line.isDifferent && !info.isReading
         return Columns {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Text(line.label).foregroundStyle(.secondary)
+                Text(line.name).foregroundStyle(.secondary).padding(.leading, line.parent == nil ? 0 : 16)
                 if isMarked { Image(systemName: "notequal").font(.caption.bold()).foregroundStyle(.orange).accessibilityLabel("Different") }
             }
         } left: {
-            value(line.left, line.leftNote)
+            if let file = info.files.first, calculatesID(line, line.left, file) { calculateID(file) } else { value(line.left, line.leftNote) }
         } right: {
-            if info.files.count > 1 { value(line.right, line.rightNote) }
+            if info.files.count > 1 {
+                if calculatesID(line, line.right, info.files[1]) { calculateID(info.files[1]) } else { value(line.right, line.rightNote) }
+            }
         }
         .environment(\.hasRightColumn, info.files.count > 1 || line.leftNote == nil)
         .padding(.vertical, 5)
         .background(isMarked ? Color.orange.opacity(0.1) : .clear)
+    }
+
+    private func calculatesID(_ line: FileReport.Line, _ value: String?, _ file: InfoFile?) -> Bool {
+        line.label == FileReport.idLabel && value == nil && file?.report?.canGetID == true
+    }
+    /// A link in place of the missing ID
+    @ViewBuilder private func calculateID(_ file: InfoFile) -> some View {
+        if info.work == .adding, let progress = file.progress {
+            Text("Calculating… \(Int(progress * 100)) %").foregroundStyle(.secondary).monospacedDigit()
+        } else {
+            Button("Calculate Unique ID") { info.addChecksums(to: file) }
+                .buttonStyle(.link)
+                .disabled(info.work != nil || info.isReading || model.items.contains { $0.url == file.url && $0.isWorking })
+                .help("Reads the whole file, which can take minutes, and stores the ID with the checksums of picture and sound in its tags. Nothing else is changed.")
+        }
     }
 
     /// With the result of a check next to it, or below it when there is no room

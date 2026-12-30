@@ -20,8 +20,10 @@ final class InfoFile: Identifiable {
         task = Task {
             defer { isReading = false }
             do {
-                let new = try await FileReport.read(url)
+                // Stays right when only the tags were changed
+                let measured = report?.measured, new = try await FileReport.read(url)
                 report = new
+                report?.measured = measured
                 report?.repairs = await new.readRepairs()
                 if new.canReadDolby { report?.details = try await new.readDetails() }
             } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
@@ -216,10 +218,10 @@ final class InfoModel {
         }
     }
 
-    /// Stores checksums in the MKVs, which changes only their tags
-    func addChecksums() {
-        guard canAdd else { return }
-        let files = toAdd
+    /// Stores checksums in the MKVs, or in this file, which changes only the tags
+    func addChecksums(to file: InfoFile? = nil) {
+        guard file == nil ? canAdd : work == nil && !isReading else { return }
+        let files = file.map { [$0] } ?? toAdd
         (work, checkError) = (.adding, nil)
         working = Task {
             defer { work = nil }
@@ -227,7 +229,7 @@ final class InfoModel {
                 file.progress = 0
                 defer { file.progress = nil }
                 do {
-                    try await MKVTags.addChecksums(file.url) { value in Task { @MainActor in if file.progress != nil { file.progress = value } } }
+                    try await ContentHash.add(to: file.url) { value in Task { @MainActor in if file.progress != nil { file.progress = value } } }
                     guard self.files.contains(where: { $0.id == file.id }) else { continue }
                     forget()
                     file.isReading = true

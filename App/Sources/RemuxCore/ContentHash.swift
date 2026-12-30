@@ -159,6 +159,13 @@ public struct ContentHash: Sendable, Equatable {
         return hash
     }
 
+    /// Reads all of an MP4 or MKV without checksums and stores them with their ID. Nothing else in the file changes.
+    public static func add(to url: URL, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws {
+        if MKVTags.isSupported(url) { return try await MKVTags.addChecksums(url, progress: progress) }
+        guard FileManager.default.isWritableFile(atPath: url.path) else { throw RemuxError("\(url.lastPathComponent) is write-protected.") }
+        _ = try await Metadata.update(url, [], addsChecksums: true, repairs: false, progress: progress)
+    }
+
     // MARK: Checking
 
     /// The checksums of the file as it is now. Reads all of it, and only fails when it can't be read.

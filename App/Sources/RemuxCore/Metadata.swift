@@ -107,29 +107,34 @@ public enum Metadata {
 
     /// Corrects names, chapters and tags. Video, audio and subtitles are neither moved nor changed.
     /// `addsChecksums`: reads all of the file, if it has none yet. `progress` is for that, between 0 and 1.
-    /// Returns the file as it is now.
-    public static func update(_ url: URL, _ changes: [Change], poster: Poster? = nil, addsChecksums: Bool = false, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> MediaInfo {
-        _ = try await AudioNames.fix(MediaInfo.read(url))
-        let before = try await MediaInfo.read(url), chapters = await ChapterRepair.needed(for: url) != nil, names = await TrackNames.areMissing(in: url)
+    /// `repairs`: also corrects names and chapters. Returns the file as it is now.
+    public static func update(_ url: URL, _ changes: [Change], poster: Poster? = nil, addsChecksums: Bool = false, repairs: Bool = true, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> MediaInfo {
+        if repairs { _ = try await AudioNames.fix(MediaInfo.read(url)) }
+        let before = try await MediaInfo.read(url)
+        var chapters = false, names = false
+        if repairs { (chapters, names) = (await ChapterRepair.needed(for: url) != nil, await TrackNames.areMissing(in: url)) }
         var changes = changes
         if addsChecksums, !ContentHash.isStored(in: before) {
             // For example an MP4 for streaming, which has several indexes
             guard (try? MP4Index.tracks(in: MP4Index.read(FileHandle(forReadingFrom: url)).0)) != nil else { throw RemuxError("Checksums can't be made for this kind of MP4. Turn off “Add checksums” to update the rest.") }
+            let stamp = CopyCheck.Stamp(url)
             changes += try await ContentHash.make(url, added: .now, progress: progress).changes
+            guard CopyCheck.Stamp(url) == stamp else { throw RemuxError("\(url.lastPathComponent) was changed while it was read.") }
         } else if addsChecksums {
             changes += ContentHash.completion(of: before)
         }
         guard chapters || names || !changes.isEmpty || poster != nil else { return before }
-        let undo = try await Task.detached { [changes] in
+        let undo = try await Task.detached { [changes, chapters, names] in
             try MP4Index.replace(in: url) { index, end in
                 let fixed = try chapters ? ChapterRepair.corrected(index, at: end) : (Data(), index)
-                return (fixed.0, try apply(changes, poster, to: TrackNames.added(to: fixed.1) ?? fixed.1))
+                return (fixed.0, try apply(changes, poster, to: (names ? TrackNames.added(to: fixed.1) : nil) ?? fixed.1))
             }
         }.value
         do {
             let after = try await MediaInfo.read(url)
             func plain(_ s: String?) -> String { (s ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
-            guard await ChapterRepair.needed(for: url) == nil, abs(after.duration - before.duration) < 0.1, after.videoCodec == before.videoCodec,
+            let isRepaired = repairs ? await ChapterRepair.needed(for: url) == nil : true
+            guard isRepaired, abs(after.duration - before.duration) < 0.1, after.videoCodec == before.videoCodec,
                 after.hasCover == (before.hasCover || poster != nil), after.audio == before.audio, after.subtitles == before.subtitles,
                 changes.allSatisfy({ plain(after.tags[$0.key]) == plain($0.value) }),
                 before.tags.allSatisfy({ tag in changes.contains { $0.key == tag.key } || after.tags[tag.key] == tag.value })

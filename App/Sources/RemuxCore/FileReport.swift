@@ -40,6 +40,8 @@ public struct FileReport: Sendable {
     public let contentHash: ContentHash?
     /// Also those that can't be read
     public var hasChecksums: Bool { general.contains { $0.label == "Checksums" } }
+    /// It has no unique ID, but can get one. Not when its checksums are damaged, because a new ID would hide that.
+    public var canGetID: Bool { !general.contains { $0.label == Self.idLabel } && (Metadata.isSupported(url) || MKVTags.isSupported(url)) && (!hasChecksums || contentHash?.isBroken == false) }
     /// Those of the file as it is now. Only on request, because all of the file is read.
     public var currentHash: ContentHash?
 
@@ -164,7 +166,7 @@ public struct FileReport: Sendable {
             ("Container", container.contains("matroska") ? "Matroska (MKV)" : container.contains("mp4") ? "MP4" : container == "mpegts" ? "Blu-ray stream (M2TS)" : container),
             ("Size", bytes.map(Self.size)), ("Length", length > 0 ? formatDuration(length) : nil), ("Bit rate", rate(bytes)),
             ("Title", tags["title"]), ("Created at", tags["creation_time"].map(Self.localTime)), ("Created by", tags["encoder"]),
-            ("Cover picture", streams.contains(where: isPicture) ? "Yes" : nil), ("Checksums", ContentHash.origin(tags)), ("Unique ID", ContentHash.storedID(tags) ?? matroskaID), (Self.originLabel, ContentHash.sourceID(tags)),
+            ("Cover picture", streams.contains(where: isPicture) ? "Yes" : nil), ("Checksums", ContentHash.origin(tags)), (Self.idLabel, ContentHash.storedID(tags) ?? matroskaID), (Self.originLabel, ContentHash.sourceID(tags)),
         ])
 
         let codec = v.codec_name ?? "", width = v.width ?? 0, height = v.height ?? 0
@@ -247,7 +249,28 @@ public struct FileReport: Sendable {
         ]
         let values = ["media_type": ["9": "Movie", "10": "TV show"], "hd_video": ["0": "SD", "1": "720p", "2": "1080p", "3": "4K"]]
         let known = names.compactMap { key, name in tags.removeValue(forKey: key).map { Row(name, values[key]?[$0] ?? $0) } }
-        return (known + tags.sorted { $0.key < $1.key }.map { Row($0.key, $0.value) }).filter { !$0.value.isEmpty }
+        return (known + tags.sorted { $0.key < $1.key }.flatMap { appleList($0.key, $0.value) ?? [Row($0.key, $0.value)] }).filter { !$0.value.isEmpty }
+    }
+    /// Between the name of a tag and the name of an entry in it
+    static let sublist = " › "
+    /// Apple's tag "iTunMOVI" is a list in XML, with the cast, the studio and so on. Nil for other tags and when it can't be read.
+    static func appleList(_ tag: String, _ text: String) -> [Row]? {
+        guard tag.lowercased() == "itunmovi", let list = try? PropertyListSerialization.propertyList(from: Data(text.utf8), format: nil) as? [String: Any], !list.isEmpty else { return nil }
+        func plain(_ value: Any) -> String {
+            switch value {
+            case let all as [Any]: all.map(plain).filter { !$0.isEmpty }.joined(separator: ", ")
+            // People are stored as a list with only a name
+            case let entry as [String: Any]: entry.count == 1 && entry["name"] != nil ? plain(entry["name"]!) : entry.sorted { $0.key < $1.key }.map { "\($0.key): \(plain($0.value))" }.joined(separator: ", ")
+            case let data as Data: size(Int64(data.count))
+            default: "\(value)".trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+        }
+        let order = ["studio", "directors", "codirectors", "screenwriters", "producers", "cast"]
+        func place(_ key: String) -> Int { order.firstIndex(of: key) ?? order.count }
+        return list.sorted { (place($0.key), $0.key) < (place($1.key), $1.key) }.map { key, value in
+            // ffprobe's name for it is read in lower case
+            Row("iTunMOVI" + sublist + (key == "codirectors" ? "Co-directors" : key.prefix(1).uppercased() + key.dropFirst()), plain(value))
+        }
     }
 
     // MARK: Words
@@ -406,6 +429,7 @@ public struct FileReport: Sendable {
     }
     private static let checksum = "Checksum ("
     static let originLabel = "Source Unique ID"
+    public static let idLabel = "Unique ID"
     public static let dolbyTitle = "Dolby Vision"
     /// Says when the file next to it is the one that this one was made from
     private func general(next other: FileReport?, _ side: String) -> [Row] {
@@ -427,6 +451,9 @@ public struct FileReport: Sendable {
         /// Results of a check
         public var leftNote: FrameCheck.Line?, rightNote: FrameCheck.Line?
         public var id: String { label }
+        /// For an entry of a list inside a tag: the name of the tag
+        public var parent: String? { label.range(of: sublist).map { String(label[..<$0.lowerBound]) } }
+        public var name: String { label.range(of: sublist).map { String(label[$0.upperBound...]) } ?? label }
     }
     public struct Section: Sendable, Equatable, Identifiable {
         public let title: String, lines: [Line]
@@ -444,7 +471,7 @@ public struct FileReport: Sendable {
     /// The score is left out while something is still being read, because it would change.
     public static func sections(_ left: FileReport?, _ right: FileReport?, withScore: Bool = true) -> [Section] {
         let isPair = left != nil && right != nil
-        func section(_ title: String, _ a: [Row]?, _ b: [Row]?, isMissing: Bool = false) -> Section? {
+        func section(_ title: String, _ a: [Row]?, _ b: [Row]?, isMissing: Bool = false, always: String? = nil) -> Section? {
             let a = a ?? [], b = b ?? []
             guard !a.isEmpty || !b.isEmpty else { return nil }
             func row(_ rows: [Row], _ label: String) -> Row? { rows.first { $0.label == label } }
@@ -453,6 +480,7 @@ public struct FileReport: Sendable {
             for row in b {
                 if let at = labels.firstIndex(of: row.label) { place = at + 1 } else { labels.insert(row.label, at: place); place += 1 }
             }
+            if let always, !labels.contains(always) { labels.insert(always, at: labels.firstIndex(of: originLabel) ?? labels.count) }
             return Section(title: title, lines: labels.map { label in
                 let first = row(a, label), second = row(b, label), l = first?.value, r = second?.value
                 // A file without checksums says nothing about its content. The ID that an MKV has by itself is another kind, with another length.
@@ -469,7 +497,7 @@ public struct FileReport: Sendable {
         }
         let isDisc = isDiscVideo(left, right)
         var all = [
-            withScore ? section("Quality", left?.scoreRows(isDisc), right?.scoreRows(isDisc)) : nil, section("General", left?.general(next: right, "right"), right?.general(next: left, "left")),
+            withScore ? section("Quality", left?.scoreRows(isDisc), right?.scoreRows(isDisc)) : nil, section("General", left?.general(next: right, "right"), right?.general(next: left, "left"), always: idLabel),
             section("Details", left?.tags, right?.tags),
             section("Video", left?.checkedVideo(isDisc), right?.checkedVideo(isDisc)), section(dolbyTitle, left?.dolbyRows, right?.dolbyRows),
         ].compactMap { $0 }
