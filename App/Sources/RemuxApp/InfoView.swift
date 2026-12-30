@@ -93,11 +93,12 @@ struct InfoView: View {
     /// What is needed less often
     private var more: some View {
         Menu("More", systemImage: "ellipsis.circle") {
+            Button("Compare Every Frame (reads everything)") { info.compare() }.disabled(!info.canCompare || info.work != nil || info.isReading)
             Button("Measure Dolby Vision Layers (reads everything)") { info.measure() }.disabled(info.toMeasure.isEmpty || info.work != nil || info.isReading)
             Divider()
             Button("Copy Report as Text") { info.copyText() }.disabled(info.isReading)
         }
-        .help("Measure the size of the Dolby Vision layers, or copy the report")
+        .help("Compare every frame of two files, measure the Dolby Vision layers, or copy the report")
     }
 
     @ViewBuilder private var checksums: some View {
@@ -149,13 +150,6 @@ struct InfoView: View {
                     if info.work != .copying { Button("Stop") { info.stop() } }
                 }
                 .font(.callout)
-            } else if info.canCompare {
-                HStack {
-                    Button("Compare Every Frame") { info.compare() }.help("Checks whether picture and sound are bit-identical")
-                    Text("Reads everything, which can take minutes.").foregroundStyle(.secondary)
-                }
-                .font(.callout)
-                .disabled(info.isReading)
             }
         }
         .padding()

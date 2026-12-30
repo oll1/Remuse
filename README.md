@@ -91,7 +91,7 @@ Progress is shown on the Dock icon and the Touch Bar.
 
 **One file:** video, HDR type, Dolby Vision layers, audio, subtitles and chapters, a quality score from 0 to 100, signs of re-encoding, and whether it plays on Apple devices. "Worth a look" lists what is missing or odd, and Remuse can repair some of it.
 
-**Two files:** differences are marked, so you can decide which one to keep. "Compare Every Frame" checks whether picture and sound are bit-identical.
+**Two files:** differences are marked, so you can decide which one to keep. "Compare Every Frame" in the "…" menu checks whether picture and sound are bit-identical.
 
 ### Compare the picture
 
