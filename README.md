@@ -100,7 +100,7 @@ Progress is shown on the Dock icon and the Touch Bar.
 
 **Two files:** differences are marked, so you can decide which one to keep. "Compare Every Frame" in the "…" menu checks whether picture and sound are bit-identical.
 
-**One file, before and after:** if an update left the old information in an MP4, "Compare with Earlier Version" shows what changed.
+**One file, before and after:** if an update left the old information in an MP4, "Compare with Earlier Version" shows what changed. You can also remove the old information.
 
 ### Compare the picture
 

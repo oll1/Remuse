@@ -7,6 +7,7 @@ struct InfoView: View {
     @Bindable var info: InfoModel
     @State private var isDropTarget = false
     @State private var asksToCopy = false
+    @State private var toClean: InfoFile?
 
     var body: some View {
         Group {
@@ -99,6 +100,10 @@ struct InfoView: View {
                 Button(info.files.count > 1 && !info.showsEarlier ? "Compare \(file.url.lastPathComponent) with Its Earlier Version" : "Compare with Earlier Version") { info.compareWithEarlier(file) }
                     .disabled(file.report?.hasEarlier != true || info.showsEarlier || info.work != nil || info.isReading)
             }
+            ForEach(info.files.filter { !$0.isEarlier && $0.report?.hasEarlier == true }) { file in
+                Button(info.files.count > 1 && !info.showsEarlier ? "Remove Earlier Version from \(file.url.lastPathComponent)…" : "Remove Earlier Version…") { toClean = file }.disabled(!canReload(file))
+            }
+            Divider()
             Button("Compare Every Frame (reads everything)") { info.compare() }.disabled(!info.canCompare || info.work != nil || info.isReading)
             Button("Measure Dolby Vision Layers (reads everything)") { info.measure() }.disabled(info.toMeasure.isEmpty || info.work != nil || info.isReading)
             Divider()
@@ -108,7 +113,12 @@ struct InfoView: View {
             Divider()
             Button("Copy Report as Text") { info.copyText() }.disabled(info.isReading)
         }
-        .help("Compare a file with an earlier version of its details, compare every frame of two files, measure the Dolby Vision layers, get missing details from TMDB, or copy the report")
+        .confirmationDialog("Remove the earlier version?", isPresented: Binding { toClean != nil } set: { if !$0 { toClean = nil } }, presenting: toClean) { file in
+            Button("Remove", role: .destructive) { info.removeEarlier(from: file) }
+        } message: { file in
+            Text("The details from before the last updates are erased from “\(file.url.lastPathComponent)”. This can't be undone. Picture, sound and the present details stay as they are. The file doesn't get smaller.")
+        }
+        .help("Compare a file with an earlier version of its details or remove that version, compare every frame of two files, measure the Dolby Vision layers, get missing details from TMDB, or copy the report")
     }
 
     @ViewBuilder private var checksums: some View {
@@ -156,8 +166,8 @@ struct InfoView: View {
             if info.work != nil {
                 HStack {
                     ProgressView().controlSize(.small)
-                    Text(info.work == .comparing ? "Comparing picture and sound…" : info.work == .copying ? "Copying the details…" : info.work == .adding ? "Reading the whole file for its checksums…" : "Reading the whole file…").foregroundStyle(.secondary)
-                    if info.work != .copying { Button("Stop") { info.stop() } }
+                    Text(info.work == .comparing ? "Comparing picture and sound…" : info.work == .copying ? "Copying the details…" : info.work == .removing ? "Removing the earlier version…" : info.work == .adding ? "Reading the whole file for its checksums…" : "Reading the whole file…").foregroundStyle(.secondary)
+                    if info.work != .copying, info.work != .removing { Button("Stop") { info.stop() } }
                 }
                 .font(.callout)
             }

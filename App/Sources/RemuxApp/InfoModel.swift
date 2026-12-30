@@ -40,7 +40,7 @@ final class InfoModel {
     private(set) var files: [InfoFile] = []
     var onlyDifferences = false
     /// Reading whole files, one thing at a time
-    enum Work { case measuring, comparing, verifying, adding, copying }
+    enum Work { case measuring, comparing, verifying, adding, copying, removing }
     private(set) var work: Work?
     @ObservationIgnored private var working: Task<Void, Never>?
     /// What comparing all frames found
@@ -102,6 +102,19 @@ final class InfoModel {
     }
     /// It may be gone, or be another one, after the file was changed
     private func closeEarlier() { for file in files where file.isEarlier { close(file) } }
+
+    /// Keeps only what the file says now
+    func removeEarlier(from file: InfoFile) {
+        guard work == nil, !isReading, !file.isEarlier, file.report?.hasEarlier == true else { return }
+        (work, checkError) = (.removing, nil)
+        Task {
+            do {
+                try await FileReport.removeEarlier(file.url)
+                work = nil
+                reloaded(file.url)
+            } catch { (work, checkError) = (nil, error.localizedDescription) }
+        }
+    }
 
     /// Replaces what is shown
     func show(_ urls: [URL]) {

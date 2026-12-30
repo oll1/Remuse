@@ -27,11 +27,30 @@ func checkEarlier(in folder: URL) async throws {
     check("earlier: nothing is changed by looking", try Data(contentsOf: mp4) == bytes)
 
     // A part of it was used for something else
-    let used = folder.appendingPathComponent("used.mp4"), place = bytes.range(of: Data("trak".utf8))!.lowerBound
+    let used = folder.appendingPathComponent("used.mp4"), track = bytes.range(of: Data("trak".utf8))!.lowerBound
     var other = bytes
-    other.replaceSubrange(place - 4..<place + 8, with: Data(repeating: 0x55, count: 12))
+    other.replaceSubrange(track - 4..<track + 8, with: Data(repeating: 0x55, count: 12))
     try other.write(to: used)
     check("earlier: not when it is incomplete", MP4Index.earlier(in: used) == nil)
+    // Removed: nothing else in the file changes, and the place can be used again
+    let clean = folder.appendingPathComponent("clean.mp4")
+    try fm.copyItem(at: mp4, to: clean)
+    try await FileReport.removeEarlier(clean)
+    let cleaned = try Data(contentsOf: clean), report = try await FileReport.read(clean)
+    let changed = zip(bytes.indices, zip(bytes, cleaned)).filter { $0.1.0 != $0.1.1 }.map(\.0), place = MP4Index.boxes(bytes, 0..<bytes.count).first { $0.type == "free" }!
+    check("earlier: removed", !report.hasEarlier && cleaned.range(of: Data("First".utf8)) == nil && bytes.range(of: Data("First".utf8)) != nil)
+    check("earlier: only the old place is written to", cleaned.count == bytes.count && (changed.first ?? 0) >= place.start + 16 && (changed.last ?? .max) < place.end, "\(changed.first ?? -1) \(changed.last ?? -1) \(place)")
+    check("earlier: the rest stays", report.general.map(\.value) == now.general.map(\.value) && report.tags.map(\.value) == now.tags.map(\.value) && report.audio.map(\.rows) == now.audio.map(\.rows))
+    let fits = try await report.contentHash?.check(clean).allSatisfy(\.isSame)
+    check("earlier: picture and sound still fit the checksums", fits == true)
+    await fails("earlier: nothing left to remove", containing: "no earlier version") { try await FileReport.removeEarlier(clean) }
+    // One that fits there
+    guard let small = MP4Index.earlier(in: mp4)?.index else { return check("earlier: a later update uses the place", false) }
+    _ = try MP4Index.replace(in: clean) { _, _ in (Data(), small) }
+    try MP4Index.tidy(clean)
+    let reused = try Data(contentsOf: clean), again = try await FileReport.read(clean)
+    check("earlier: a later update uses the place", reused.count < cleaned.count && MP4Index.boxes(reused, 0..<reused.count).first { $0.type == "moov" }?.start == place.start && value(again, "Title") == "First" && again.audio.map(\.rows) == first.audio.map(\.rows), "\(cleaned.count) \(reused.count)")
+
     // More updates: whatever is found has to be one of the versions
     var titles = ["First", "Second"]
     for n in 3...6 {

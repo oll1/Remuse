@@ -77,6 +77,15 @@ public struct FileReport: Sendable {
         return report
     }
 
+    /// Erases what the file said before updates. Picture, sound and the present details are not touched.
+    public static func removeEarlier(_ url: URL) async throws {
+        try await Task.detached {
+            guard MP4Index.earlier(in: url) != nil else { throw RemuxError("There is no earlier version in this file any more.") }
+            try MP4Index.removeEarlier(in: url)
+            guard MP4Index.earlier(in: url) == nil else { throw RemuxError("The earlier version could not be removed.") }
+        }.value
+    }
+
     /// The same from an index that an update has switched off
     public static func readEarlier(_ url: URL) async throws -> FileReport {
         guard let old = await Task.detached(operation: { MP4Index.earlier(in: url) }).value else { throw RemuxError("There is no earlier version in this file any more.") }

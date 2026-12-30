@@ -239,6 +239,27 @@ enum MP4Index {
         return nil
     }
 
+    /// Overwrites the content of all old indexes with zeros. Only unused room is written to, so the file works at any moment.
+    /// The places stay marked, so that `tidy` can use them for later updates.
+    static func removeEarlier(in url: URL) throws {
+        let file = try FileHandle(forUpdating: url)
+        defer { try? file.close() }
+        guard let all = try places(file), let end = all.last?.end else { throw RemuxError("The structure of this MP4 is not supported.") }
+        let current = try read(file).0
+        for place in all where place.isOldIndex {
+            // Behind the size and type of the place, and those of the first box in it
+            var at = place.start + 16
+            try file.seek(toOffset: at)
+            while at < place.end {
+                let count = min(place.end - at, 4 << 20)
+                try file.write(contentsOf: Data(count: Int(count)))
+                at += count
+            }
+        }
+        try file.synchronize()
+        guard try file.seekToEnd() == end, try read(file).0 == current else { throw RemuxError("The file could not be read back.") }
+    }
+
     /// After `replace`: moves the index at the end into the place of old ones, and cuts off what is then unused.
     /// The file works at any moment: the index at the end is only removed once the copy was read back and switched on.
     /// Only the space of old indexes is used. Does nothing when the index doesn't fit there.
