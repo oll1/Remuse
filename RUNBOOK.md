@@ -99,7 +99,7 @@ Adds missing details and repairs two faults of MP4s made before December 25, 202
 ## Look into a file or compare two
 
 1. Switch to the Info view (the "i" at the top, or ⌘3) and drop in one or two files. Or press "Compare" on a converted file, or right-click any file in the queue and choose "Show Info".
-   Under Details, the tag `iTunMOVI`, which some programs write for Apple's apps, is shown as a list with studio, directors, cast and so on.
+   Under Details, the tag `iTunMOVI`, which some programs write for Apple's apps, is shown as a list with studio, directors, cast and so on. `iTunEXTC` is shown as "Rating", such as "TV-MA (US TV)".
 2. Differences have an orange background and a ≠ sign. The filter button at the top hides everything else.
 3. For Dolby Vision, "Measure Layers" next to the heading "Dolby Vision" shows the size of the second layer, the Dolby data and the picture. The whole file is read: less than a minute for 20 GB from the internal disk, longer from a network drive. "Measure Dolby Vision Layers" in the "…" menu at the top right does this for both files.
 4. "Compare Every Frame" in the "…" menu at the top right reads both files completely and says for the picture and each audio track whether it is bit-identical, an exact 5.1 mix, or has no identical track. Files that were compressed again are always different. A 4K episode of 53 minutes takes a few minutes. Dolby Vision is not compared.

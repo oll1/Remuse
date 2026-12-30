@@ -123,6 +123,8 @@ func checkStoredHashes(_ output: URL, source: URL, in folder: URL) async throws 
     check("list: other tags stay text", FileReport.appleList("iTunMOVI", "<plist>") == nil && FileReport.appleList("comment", list) == nil)
     let line = FileReport.Line(label: "iTunMOVI › Cast", left: "Ben", right: nil, isDifferent: false)
     check("list: name of an entry", line.parent == "iTunMOVI" && line.name == "Cast" && idLine(report)?.parent == nil && idLine(report)?.name == "Unique ID")
+    let ratings = ["us-tv|TV-MA|600|", "mpaa|PG-13|300|Violence", "de-movie|ab 12|300|", "Rated X", "a||1|"].map(FileReport.rating)
+    check("rating: iTunEXTC as text", ratings == ["TV-MA (US TV)", "PG-13 (US movies): Violence", "ab 12 (DE movies)", "Rated X", "a||1|"], "\(ratings)")
     // From the Info view: only the ID and the checksums
     try fresh("")
     let bare = try await FileReport.read(old), bareInfo = try await MediaInfo.read(old)

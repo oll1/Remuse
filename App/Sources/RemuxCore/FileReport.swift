@@ -244,12 +244,22 @@ public struct FileReport: Sendable {
         for key in ["title", "encoder", "creation_time", "major_brand", "minor_version", "compatible_brands"] + ContentHash.tags.map({ $0.lowercased() }) { tags[key] = nil }
         if tags["synopsis"] == tags["description"] { tags["synopsis"] = nil }
         let names = [
-            ("media_type", "Type"), ("show", "Series"), ("season_number", "Season"), ("episode_sort", "Episode"), ("episode_id", "Episode ID"), ("date", "Date"), ("genre", "Genre"), ("network", "Network"),
+            ("media_type", "Type"), ("show", "Series"), ("season_number", "Season"), ("episode_sort", "Episode"), ("episode_id", "Episode ID"), ("date", "Date"), ("genre", "Genre"), ("network", "Network"), ("itunextc", "Rating"),
             ("hd_video", "HD/4K flag"), ("description", "Description"), ("synopsis", "Long description"), ("comment", "Comment"),
         ]
         let values = ["media_type": ["9": "Movie", "10": "TV show"], "hd_video": ["0": "SD", "1": "720p", "2": "1080p", "3": "4K"]]
-        let known = names.compactMap { key, name in tags.removeValue(forKey: key).map { Row(name, values[key]?[$0] ?? $0) } }
+        let known = names.compactMap { key, name in tags.removeValue(forKey: key).map { Row(name, key == "itunextc" ? rating($0) : values[key]?[$0] ?? $0) } }
         return (known + tags.sorted { $0.key < $1.key }.flatMap { appleList($0.key, $0.value) ?? [Row($0.key, $0.value)] }).filter { !$0.value.isEmpty }
+    }
+    /// Apple's tag "iTunEXTC", such as "us-tv|TV-MA|600|Violence": system, rating, a number to sort by, and reasons.
+    /// Any other text stays as it is.
+    static func rating(_ text: String) -> String {
+        let parts = text.split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard parts.count >= 3, !parts[0].isEmpty, !parts[1].isEmpty else { return text }
+        let system = parts[0].lowercased().split(separator: "-").map(String.init)
+        let name = system == ["mpaa"] ? "US movies"
+            : system.count == 2 && ["tv", "movie"].contains(system[1]) ? system[0].uppercased() + (system[1] == "tv" ? " TV" : " movies") : parts[0]
+        return "\(parts[1]) (\(name))" + (parts.count > 3 && !parts[3].isEmpty ? ": \(parts[3])" : "")
     }
     /// Between the name of a tag and the name of an entry in it
     static let sublist = " › "
