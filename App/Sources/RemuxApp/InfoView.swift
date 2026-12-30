@@ -61,7 +61,6 @@ struct InfoView: View {
                     .help("Show the details or a frame of the video")
                     copyDetails
                     checksums
-                    Button("Copy Report", systemImage: "doc.on.doc") { info.copyText() }.help("Copy everything as text").disabled(info.isReading)
                 }
                 if info.files.count > 1, info.page == .details {
                     Toggle("Only Differences", systemImage: "line.3.horizontal.decrease.circle", isOn: $info.onlyDifferences)
@@ -69,6 +68,7 @@ struct InfoView: View {
                 }
                 Button("Check a Folder", systemImage: "folder.badge.questionmark") { info.chooseFolder() }.help("Check all videos of a folder")
                 Button("Open Files", systemImage: "plus") { info.choose() }.help("Open one file, or two to compare them")
+                if !info.files.isEmpty { more }
             }
         }
     }
@@ -88,6 +88,16 @@ struct InfoView: View {
         .confirmationDialog("These files have different lengths", isPresented: $asksToCopy) {
             Button("Copy Anyway") { info.copyDetails() }
         } message: { Text("They may not be the same movie or episode. The title and details in the MKV would be replaced by those of the MP4.") }
+    }
+
+    /// What is needed less often
+    private var more: some View {
+        Menu("More", systemImage: "ellipsis.circle") {
+            Button("Measure Dolby Vision Layers (reads everything)") { info.measure() }.disabled(info.toMeasure.isEmpty || info.work != nil || info.isReading)
+            Divider()
+            Button("Copy Report as Text") { info.copyText() }.disabled(info.isReading)
+        }
+        .help("Measure the size of the Dolby Vision layers, or copy the report")
     }
 
     @ViewBuilder private var checksums: some View {
@@ -139,12 +149,9 @@ struct InfoView: View {
                     if info.work != .copying { Button("Stop") { info.stop() } }
                 }
                 .font(.callout)
-            } else if info.canCompare || !info.toMeasure.isEmpty {
+            } else if info.canCompare {
                 HStack {
-                    if info.canCompare {
-                        Button("Compare Every Frame") { info.compare() }.help("Checks whether picture and sound are bit-identical")
-                    }
-                    if !info.toMeasure.isEmpty { Button("Measure Dolby Vision Layers") { info.measure() }.help("Shows the size of the second layer") }
+                    Button("Compare Every Frame") { info.compare() }.help("Checks whether picture and sound are bit-identical")
                     Text("Reads everything, which can take minutes.").foregroundStyle(.secondary)
                 }
                 .font(.callout)

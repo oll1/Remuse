@@ -2,7 +2,6 @@ import RemuxCore
 import SwiftUI
 
 /// Converting, ripping and looking into files, each with its own view
-/// The view icons are at the left since December 29, 2026. How to put them back in the middle: "Decisions" in RUNBOOK.md
 struct ContentView: View {
     @Bindable var model: QueueModel
 
@@ -22,25 +21,18 @@ struct ContentView: View {
             }
         }
         .toolbar {
-            // Next to the sidebar button in the Convert view, see QueueView
-            if model.tab != .convert { ToolbarItem(placement: .navigation) { TabPicker(model: model) } }
+            ToolbarItem(placement: .principal) {
+                Picker("View", selection: $model.tab) {
+                    Image(systemName: "film.stack").accessibilityLabel("Convert").tag(QueueModel.Tab.convert)
+                    Image(systemName: "opticaldisc").accessibilityLabel("Rip").tag(QueueModel.Tab.rip)
+                    Image(systemName: "info.circle").accessibilityLabel("Info").tag(QueueModel.Tab.info)
+                }
+                .pickerStyle(.segmented)
+                .help("Convert files (⌘1), rip a disc (⌘2) or look into files and compare them (⌘3)")
+            }
         }
         .modifier(HiddenTitle())
         .frame(minWidth: 760, minHeight: 480)
-    }
-}
-
-struct TabPicker: View {
-    @Bindable var model: QueueModel
-
-    var body: some View {
-        Picker("View", selection: $model.tab) {
-            Image(systemName: "film.stack").accessibilityLabel("Convert").tag(QueueModel.Tab.convert)
-            Image(systemName: "opticaldisc").accessibilityLabel("Rip").tag(QueueModel.Tab.rip)
-            Image(systemName: "info.circle").accessibilityLabel("Info").tag(QueueModel.Tab.info)
-        }
-        .pickerStyle(.segmented)
-        .help("Convert files (⌘1), rip a disc (⌘2) or look into files and compare them (⌘3)")
     }
 }
 
@@ -86,10 +78,9 @@ struct OtherWork: View {
 struct QueueView: View {
     @Bindable var model: QueueModel
     @State private var isDropTarget = false
-    @State private var columns = NavigationSplitViewVisibility.all
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $columns) {
+        NavigationSplitView {
             List(selection: $model.selection) {
                 ForEach(model.items) { item in
                     QueueRow(item: item)
@@ -108,12 +99,7 @@ struct QueueView: View {
                 }
             }
             .onDeleteCommand { if let item = model.selected { model.remove(item) } }
-            // With less, the view picker doesn't fit above the list
-            .navigationSplitViewColumnWidth(min: 270, ideal: 300)
-            .toolbar {
-                // Extra space to move it further left pushes it out of the toolbar
-                if columns != .detailOnly { ToolbarItem { TabPicker(model: model) } }
-            }
+            .navigationSplitViewColumnWidth(min: 240, ideal: 300)
         } detail: {
             if let item = model.selected {
                 ItemView(model: model, item: item).id(item.id)
@@ -135,8 +121,6 @@ struct QueueView: View {
             return true
         } isTargeted: { isDropTarget = $0 }
         .toolbar {
-            // Without the sidebar, its place is in the window
-            if columns == .detailOnly { ToolbarItem(placement: .navigation) { TabPicker(model: model) } }
             // The window design before macOS 26 puts the buttons right next to the view picker. ToolbarSpacer ends up on the wrong side of it.
             ToolbarItem { Spacer() }
             ToolbarItemGroup {

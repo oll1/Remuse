@@ -100,7 +100,7 @@ Adds missing details and repairs two faults of MP4s made before December 25, 202
 
 1. Switch to the Info view (the "i" at the top, or ⌘3) and drop in one or two files. Or press "Compare" on a converted file, or right-click any file in the queue and choose "Show Info".
 2. Differences have an orange background and a ≠ sign. The filter button at the top hides everything else.
-3. For Dolby Vision, "Measure Dolby Vision Layers" shows the size of the second layer, the Dolby data and the picture. The whole file is read: less than a minute for 20 GB from the internal disk, longer from a network drive.
+3. For Dolby Vision, "Measure Dolby Vision Layers" in the "…" menu at the top right shows the size of the second layer, the Dolby data and the picture. The whole file is read: less than a minute for 20 GB from the internal disk, longer from a network drive.
 4. "Compare Every Frame" reads both files completely and says for the picture and each audio track whether it is bit-identical, an exact 5.1 mix, or has no identical track. Files that were compressed again are always different. A 4K episode of 53 minutes takes a few minutes. Dolby Vision is not compared.
 5. "Picture" at the top shows one frame of each file. If a scene starts earlier or later in the right file, press **Find Scene**: Remuse finds the same frame there and moves the right picture to it. It looks up to an hour away, which takes a few seconds when the scene is near, and minutes when it is far away or on a network drive. It needs some movement in the picture. The buttons next to "Right file" move it by hand. The detail of the FEL layer is not visible, because ffmpeg can't show it. "Save Picture…" saves the view as a PNG, with the split and the zoom, in the full size of the video and with the names of the files above and the time of each side below it. HDR is converted to normal colors, so bright parts look different from the video.
 6. Points with a wrench under "Worth a look" can be repaired: "Fix in the Queue" opens the MP4 there, and Start updates it without converting again.
@@ -360,7 +360,7 @@ Check what is listed before deleting it.
 | `CoreCheck` instead of XCTest | XCTest needs the full Xcode |
 | One release for Apple silicon and Intel | Each Mac runs its own version. Two releases would only save about half of an 8 MB download, and people could pick the wrong one |
 | Releases are compared by the date of their commit | Versions contain a commit and can't be sorted. `build.sh` writes the date into the app |
-| The view icons (Convert, Rip, Info) are at the left instead of the middle, for now | All buttons of the Info view fit in the smallest window. Only `ContentView.swift` was changed for this, in commit `0340212`. To go back: `git revert 0340212`. If that reports a conflict, compare with the branch `icons-in-the-middle`, which has the last version before the change |
+| The view icons (Convert, Rip, Info) are in the middle | They were at the left for a day (commit `0340212`), but moved when switching views, because only the Convert view has a sidebar. The "…" menu of the Info view saves space instead |
 | The app only tells about new versions and doesn't install them | Replacing itself would need more code or an extra framework |
 | The app is signed with Developer ID when `build.sh` finds the profile and certificate, otherwise for this Mac only | iCloud Keychain needs the profile. Without a developer account the app still works, but each Mac has its own TMDB key |
 
