@@ -90,6 +90,12 @@ Progress is shown on the Dock icon and the Touch Bar.
   <em>The same film from a disc and from the web (example data). The score says which one to keep, and why.</em>
 </p>
 
+<p align="center">
+  <img src="docs/info-details.png" width="800" alt="The Info view of one MP4: general information with a unique ID that is marked as valid, and the details of the episode with a link to reload them and its ID on TMDB">
+  <br>
+  <em>One file (example data). "Reload Details…" gets what is missing from TMDB, and the ID opens the page there.</em>
+</p>
+
 **One file:** video, HDR type, Dolby Vision layers, audio, subtitles and chapters, a quality score from 0 to 100, signs of re-encoding, and whether it plays on Apple devices. "Worth a look" lists what is missing or odd, and Remuse can repair some of it.
 
 **Two files:** differences are marked, so you can decide which one to keep. "Compare Every Frame" in the "…" menu checks whether picture and sound are bit-identical.
