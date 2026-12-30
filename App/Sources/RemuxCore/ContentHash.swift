@@ -120,11 +120,12 @@ public struct ContentHash: Sendable, Equatable {
 
     // MARK: Reading
 
+    static func kinds(in index: Data) throws -> [String] { try MP4Index.contents(of: index).map(\.kind) }
     /// Only reads the index
     static func kinds(of url: URL) throws -> [String] {
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
-        return try MP4Index.contents(of: MP4Index.read(file).0).map(\.kind)
+        return try kinds(in: MP4Index.read(file).0)
     }
 
     /// Reads the file once, for its tracks and for `whole`. `isComplete` is false when the file ends too early.

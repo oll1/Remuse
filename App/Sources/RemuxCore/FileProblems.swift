@@ -58,10 +58,10 @@ extension FileReport {
 
     /// The whole report to paste somewhere else. Only the names of the files, not their folders.
     public static func text(_ left: FileReport, _ right: FileReport?, check: [FrameCheck.Line] = []) -> String {
-        var all = [left.url.lastPathComponent + (right.map { "\ncompared with\n\($0.url.lastPathComponent)" } ?? "")]
+        var all = [left.name + (right.map { "\ncompared with\n\($0.name)" } ?? "")]
         if let right { all.append(([verdict(left, right)] + check.map(\.text)).joined(separator: "\n")) }
         for file in [left, right].compactMap({ $0 }) where !file.problems.isEmpty {
-            all.append("Worth a look in \(file.url.lastPathComponent)\n" + file.problems.map { "- \($0.text)" }.joined(separator: "\n"))
+            all.append("Worth a look in \(file.name)\n" + file.problems.map { "- \($0.text)" }.joined(separator: "\n"))
         }
         for section in sections(left, right) where !section.lines.isEmpty {
             all.append(section.title + "\n" + section.lines.map { line in

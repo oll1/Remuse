@@ -41,9 +41,15 @@ public struct FileReport: Sendable {
     /// Also those that can't be read
     public var hasChecksums: Bool { general.contains { $0.label == "Checksums" } }
     /// It has no unique ID, but can get one. Not when its checksums are damaged, because a new ID would hide that.
-    public var canGetID: Bool { !general.contains { $0.label == Self.idLabel } && (Metadata.isSupported(url) || MKVTags.isSupported(url)) && (!hasChecksums || contentHash?.isBroken == false) }
+    public var canGetID: Bool { !isEarlier && !general.contains { $0.label == Self.idLabel } && (Metadata.isSupported(url) || MKVTags.isSupported(url)) && (!hasChecksums || contentHash?.isBroken == false) }
     /// Those of the file as it is now. Only on request, because all of the file is read.
     public var currentHash: ContentHash?
+
+    /// What the file said before an update. Picture and sound are those of the present file.
+    public private(set) var isEarlier = false
+    /// The file still contains such an earlier version
+    public private(set) var hasEarlier = false
+    public var name: String { url.lastPathComponent + (isEarlier ? " (earlier version)" : "") }
 
     /// What the score and the advice about Apple devices need
     struct Picture: Sendable {
@@ -65,24 +71,39 @@ public struct FileReport: Sendable {
 
     public static func read(_ url: URL) async throws -> FileReport {
         guard FileManager.default.isReadableFile(atPath: url.path) else { throw RemuxError("The file does not exist or may not be read: \(url.path)") }
+        async let earlier = Task.detached { MP4Index.earlier(in: url) != nil }.value
+        var report = try await read(url, as: url.path, kinds: Metadata.isSupported(url) ? try? ContentHash.kinds(of: url) : nil)
+        report.hasEarlier = await earlier
+        return report
+    }
+
+    /// The same from an index that an update has switched off
+    public static func readEarlier(_ url: URL) async throws -> FileReport {
+        guard let old = await Task.detached(operation: { MP4Index.earlier(in: url) }).value else { throw RemuxError("There is no earlier version in this file any more.") }
+        var report = try await old.view(of: url) { try await read(url, as: $0, kinds: try? ContentHash.kinds(in: old.index)) }
+        report.isEarlier = true
+        return report
+    }
+
+    /// `input`: what ffmpeg reads
+    private static func read(_ url: URL, as input: String, kinds: [String]?) async throws -> FileReport {
         let tool = try Tools.locate("ffprobe")
-        async let all = ProcessRunner.output(tool, ["-v", "error", "-show_streams", "-show_format", "-show_chapters", "-of", "json", url.path])
+        async let all = ProcessRunner.output(tool, ["-v", "error", "-show_streams", "-show_format", "-show_chapters", "-of", "json", input])
         // Brightness and HDR10+ are stored in the picture
-        async let first = try? ProcessRunner.output(tool, ["-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1", "-show_frames", "-of", "json", url.path])
+        async let first = try? ProcessRunner.output(tool, ["-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1", "-show_frames", "-of", "json", input])
         let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? nil
-        async let start = try? beginning(of: url)
-        async let kinds = Metadata.isSupported(url) ? try? ContentHash.kinds(of: url) : nil
+        async let start = try? beginning(of: input)
         return try await parse(Data(all.utf8), frame: Data((first ?? "").utf8), start: start ?? Data(), bytes: bytes, url: url, kinds: kinds ?? [], matroskaID: MKVTags.uniqueID(url))
     }
 
     /// The first frame as it is stored, where encoders leave their name
-    private static func beginning(of url: URL) async throws -> Data {
+    private static func beginning(of input: String) async throws -> Data {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("Remuse-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: file) }
         let ffmpeg = try Tools.locate("ffmpeg")
         // In some files the mark is in the header, which this filter puts in front of the frame
         for filter in ["hevc_mp4toannexb", "h264_mp4toannexb"] {
-            let arguments = ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", url.path, "-map", "0:v:0", "-c", "copy", "-frames:v", "1", "-bsf:v", filter, "-f", "data", file.path]
+            let arguments = ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", input, "-map", "0:v:0", "-c", "copy", "-frames:v", "1", "-bsf:v", filter, "-f", "data", file.path]
             if (try? await ProcessRunner.output(ffmpeg, arguments)) != nil { return try Data(contentsOf: file) }
         }
         return Data()
@@ -241,7 +262,7 @@ public struct FileReport: Sendable {
             matroskaID: matroskaID, contentHash: hash)
     }
 
-    public static let detailsTitle = "Details"
+    public static let detailsTitle = "Details", generalTitle = "General"
     private static func details(_ tags: [String: String]) -> [Row] {
         var tags = tags
         if let id = tags.removeValue(forKey: JobSettings.tmdbTag) { tags["tmdb_id"] = id }  // from an MKV
@@ -257,7 +278,7 @@ public struct FileReport: Sendable {
     }
     public static let tmdbLabel = "TMDB ID"
     /// Details can be added to these files
-    public var canReload: Bool { DetailsReload.isSupported(url) }
+    public var canReload: Bool { !isEarlier && DetailsReload.isSupported(url) }
     /// Apple's tag "iTunEXTC", such as "us-tv|TV-MA|600|Violence": system, rating, a number to sort by, and reasons.
     /// Any other text stays as it is.
     static func rating(_ text: String) -> String {
@@ -458,7 +479,7 @@ public struct FileReport: Sendable {
                 return row
             }
             // The other file may only have the ID of the other kind, which says nothing
-            guard row.label == Self.originLabel, let ids = other?.ids.filter({ $0.count == row.value.count }), !ids.isEmpty else { return row }
+            guard row.label == Self.originLabel, !isEarlier, other?.isEarlier != true, let ids = other?.ids.filter({ $0.count == row.value.count }), !ids.isEmpty else { return row }
             var row = row
             let isOrigin = ids.contains(row.value)
             row.note = .init(text: isOrigin ? "Made from the file on the \(side)" : "Not made from the file on the \(side)", isSame: isOrigin)
@@ -493,7 +514,7 @@ public struct FileReport: Sendable {
     /// One file, or two next to each other. Tracks are matched by what they contain, because their order can differ.
     /// The score is left out while something is still being read, because it would change.
     public static func sections(_ left: FileReport?, _ right: FileReport?, withScore: Bool = true) -> [Section] {
-        let isPair = left != nil && right != nil
+        let isPair = left != nil && right != nil, isSameFile = left?.isEarlier == true || right?.isEarlier == true
         func section(_ title: String, _ a: [Row]?, _ b: [Row]?, isMissing: Bool = false, always: String? = nil, isKept: Bool = false) -> Section? {
             let a = a ?? [], b = b ?? []
             guard !a.isEmpty || !b.isEmpty || isKept else { return nil }
@@ -507,7 +528,8 @@ public struct FileReport: Sendable {
             return Section(title: title, lines: labels.map { label in
                 let first = row(a, label), second = row(b, label), l = first?.value, r = second?.value
                 // A file without checksums says nothing about its content. The ID that an MKV has by itself is another kind, with another length.
-                let isUnknown = (label.hasPrefix("Checksum") || label == "Unique ID" || label == Self.originLabel) && (l == nil || r == nil || (label.hasSuffix("Unique ID") && l?.count != r?.count))
+                // In versions of the same file, it was added or removed.
+                let isUnknown = !isSameFile && (label.hasPrefix("Checksum") || label == "Unique ID" || label == Self.originLabel) && (l == nil || r == nil || (label.hasSuffix("Unique ID") && l?.count != r?.count))
                 return Line(label: label, left: l, right: r, isDifferent: isPair && l != r && !isUnknown && (!isMissing || label == "Track"), leftNote: first?.note, rightNote: second?.note)
             }, isMissing: isMissing)
         }
@@ -520,7 +542,7 @@ public struct FileReport: Sendable {
         }
         let isDisc = isDiscVideo(left, right)
         var all = [
-            withScore ? section("Quality", left?.scoreRows(isDisc), right?.scoreRows(isDisc)) : nil, section("General", left?.general(next: right, "right"), right?.general(next: left, "left"), always: idLabel),
+            withScore ? section("Quality", left?.scoreRows(isDisc), right?.scoreRows(isDisc)) : nil, section(generalTitle, left?.general(next: right, "right"), right?.general(next: left, "left"), always: idLabel),
             // Also without details, because they can be added there
             section(detailsTitle, left?.tags, right?.tags, isKept: left?.canReload == true || right?.canReload == true),
             section("Video", left?.checkedVideo(isDisc), right?.checkedVideo(isDisc)), section(dolbyTitle, left?.dolbyRows, right?.dolbyRows),

@@ -197,6 +197,48 @@ enum MP4Index {
         return found
     }
 
+    // MARK: Earlier versions
+
+    /// An index from before an update, whose place was not needed again
+    struct Earlier: Sendable {
+        let index: Data
+        fileprivate let start: UInt64, current: UInt64, size: UInt64
+
+        /// Calls `body` with a name for ffmpeg that shows the file as it was: the old index switched on, the present one off.
+        /// Nothing is copied or changed, because ffmpeg puts the pieces together while reading.
+        func view<T>(of url: URL, _ body: (String) async throws -> T) async throws -> T {
+            let fm = FileManager.default, folder = fm.temporaryDirectory.appendingPathComponent("Remuse-\(UUID().uuidString)")
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? fm.removeItem(at: folder) }
+            // The real path could contain characters that separate the pieces
+            let link = folder.appendingPathComponent("file"), types = folder.appendingPathComponent("types")
+            try fm.createSymbolicLink(at: link, withDestinationURL: url.absoluteURL)
+            try Data("moovfree".utf8).write(to: types)
+            func piece(_ file: URL, _ from: UInt64, _ to: UInt64) -> String { "subfile,,start,\(from),end,\(to),,:\(file.path)" }
+            var pieces: [String] = [], at: UInt64 = 0
+            for (place, type) in [(start, UInt64(0)), (current, 4)].sorted(by: { $0.0 < $1.0 }) {
+                pieces += [piece(link, at, place + 4), piece(types, type, type + 4)]
+                at = place + 8
+            }
+            return try await body("concat:" + (pieces + [piece(link, at, size)]).joined(separator: "|"))
+        }
+    }
+
+    /// The newest one that is still complete. Only reads the structure of the file.
+    static func earlier(in url: URL) -> Earlier? {
+        guard Metadata.isSupported(url), let file = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? file.close() }
+        guard let all = try? places(file), let end = all.last?.end, let current = all.first(where: \.isIndex) else { return nil }
+        for place in all.reversed() where place.isOldIndex && place.size < 500_000_000 {
+            guard (try? file.seek(toOffset: place.start)) != nil, var index = try? file.read(upToCount: Int(place.size)), index.count == Int(place.size) else { continue }
+            index.replaceSubrange(4..<8, with: "moov".utf8)
+            // Something else may have been written over a part of it
+            guard boxes(index, 8..<index.count).last?.end == index.count, let tracks = try? tracks(in: index), tracks.allSatisfy({ $0.allSatisfy { $0.end <= end } }) else { continue }
+            return Earlier(index: index, start: place.start, current: current.start, size: end)
+        }
+        return nil
+    }
+
     /// After `replace`: moves the index at the end into the place of old ones, and cuts off what is then unused.
     /// The file works at any moment: the index at the end is only removed once the copy was read back and switched on.
     /// Only the space of old indexes is used. Does nothing when the index doesn't fit there.

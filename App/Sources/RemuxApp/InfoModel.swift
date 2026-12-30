@@ -14,17 +14,20 @@ final class InfoFile: Identifiable {
     fileprivate(set) var progress: Double?
     @ObservationIgnored fileprivate var task: Task<Void, Never>?
 
-    init(url: URL) { self.url = url }
+    /// What the file said before an update, next to what it says now
+    let isEarlier: Bool
 
-    fileprivate func read() {
+    init(url: URL, isEarlier: Bool = false) { (self.url, self.isEarlier) = (url, isEarlier) }
+
+    fileprivate func read(measured known: FileReport.Measured? = nil) {
         task = Task {
             defer { isReading = false }
             do {
                 // Stays right when only the tags were changed
-                let measured = report?.measured, new = try await FileReport.read(url)
+                let measured = report?.measured ?? known, new = isEarlier ? try await FileReport.readEarlier(url) : try await FileReport.read(url)
                 report = new
                 report?.measured = measured
-                report?.repairs = await new.readRepairs()
+                if !isEarlier { report?.repairs = await new.readRepairs() }
                 if new.canReadDolby { report?.details = try await new.readDetails() }
             } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
@@ -45,7 +48,7 @@ final class InfoModel {
     private(set) var checkError: String?
     /// Whether picture and sound still fit the checksums in the file
     private(set) var verified: [FrameCheck.Line] = []
-    var canVerify: Bool { work == nil && !isReading && files.contains { $0.report?.contentHash != nil } }
+    var canVerify: Bool { work == nil && !isReading && files.contains { !$0.isEarlier && $0.report?.contentHash != nil } }
     /// MKVs without checksums. MP4s get theirs when converting, or with an update in the queue.
     var toAdd: [InfoFile] { files.filter { $0.report != nil && $0.report?.hasChecksums == false && MKVTags.isSupported($0.url) } }
     var canAdd: Bool { work == nil && !isReading && !toAdd.isEmpty }
@@ -82,9 +85,23 @@ final class InfoModel {
     }
     var isReading: Bool { files.contains(where: \.isReading) }
     /// Files with layers that were not measured yet
-    var toMeasure: [InfoFile] { files.filter { $0.report?.canReadDolby == true && $0.report?.measured == nil } }
+    var toMeasure: [InfoFile] { files.filter { !$0.isEarlier && $0.report?.canReadDolby == true && $0.report?.measured == nil } }
 
-    var canCompare: Bool { files.count > 1 && files.allSatisfy { $0.report != nil } && check.isEmpty }
+    var canCompare: Bool { files.count > 1 && !showsEarlier && files.allSatisfy { $0.report != nil } && check.isEmpty }
+
+    var showsEarlier: Bool { files.contains(where: \.isEarlier) }
+    /// Opens the earlier version in the file to the left of what it says now
+    func compareWithEarlier(_ file: InfoFile) {
+        guard work == nil, !isReading, file.report?.hasEarlier == true else { return }
+        for other in files where other.id != file.id { close(other) }
+        forget()
+        page = .details
+        let old = InfoFile(url: file.url, isEarlier: true)
+        files.insert(old, at: 0)
+        old.read(measured: file.report?.measured)
+    }
+    /// It may be gone, or be another one, after the file was changed
+    private func closeEarlier() { for file in files where file.isEarlier { close(file) } }
 
     /// Replaces what is shown
     func show(_ urls: [URL]) {
@@ -102,6 +119,7 @@ final class InfoModel {
             return library.open(folders)
         }
         let new = urls.flatMap(VideoFiles.find).prefix(2)
+        if !new.isEmpty { closeEarlier() }
         if new.count == 2 { while !files.isEmpty { close(files[0]) } } else if new.count == 1, files.count == 2 { close(files[1]) }
         forget()
         for url in new {
@@ -113,6 +131,7 @@ final class InfoModel {
 
     /// Other details were written into the file
     func reloaded(_ url: URL) {
+        closeEarlier()
         if let file = files.first(where: { $0.url == url }) {
             forget()
             file.isReading = true
@@ -123,6 +142,7 @@ final class InfoModel {
 
     /// The file was replaced by an undamaged one
     func repaired(_ url: URL) {
+        closeEarlier()
         if let file = files.first(where: { Original.isSameFile($0.url, url) || $0.url.path == url.path }) {
             if work == .verifying { stop() }
             forget()
@@ -139,7 +159,9 @@ final class InfoModel {
         if file.progress != nil || [.comparing, .verifying, .adding, .copying].contains(work) { stop() }
         forget()
         file.task?.cancel()
-        files.removeAll { $0.id == file.id }
+        // The earlier version makes no sense on its own
+        for old in files where old.isEarlier && !file.isEarlier { old.task?.cancel() }
+        files.removeAll { $0.id == file.id || ($0.isEarlier && !file.isEarlier) }
     }
 
     func choose() {
@@ -171,7 +193,8 @@ final class InfoModel {
                 defer { file.progress = nil }
                 do {
                     let found = try await file.report?.measure { value in Task { @MainActor in if file.progress != nil { file.progress = value } } }
-                    file.report?.measured = found
+                    // The earlier version has the same picture
+                    for one in files where one.id == file.id || one.isEarlier { one.report?.measured = found }
                 } catch { if !Task.isCancelled { file.error = error.localizedDescription } }
             }
         }
@@ -205,7 +228,7 @@ final class InfoModel {
     /// Compares files with the checksums inside them
     func verify() {
         guard work == nil else { return }
-        let files = files.filter { $0.report?.contentHash != nil }
+        let files = files.filter { !$0.isEarlier && $0.report?.contentHash != nil }
         (work, verified, checkError) = (.verifying, [], nil)
         for file in files { file.report?.currentHash = nil }
         working = Task {
@@ -219,7 +242,7 @@ final class InfoModel {
                     let now = try await stored.current(file.url) { value in Task { @MainActor in if file.progress != nil { file.progress = value } } }
                     let lines = stored.lines(now)
                     current.append((file, now))
-                    found += self.files.count > 1 ? lines.map { .init(text: "\(file === self.files.first ? "Left" : "Right") file: \($0.text)", isSame: $0.isSame) } : lines
+                    found += self.files.count > 1 && !showsEarlier ? lines.map { .init(text: "\(file === self.files.first ? "Left" : "Right") file: \($0.text)", isSame: $0.isSame) } : lines
                 } catch { if !Task.isCancelled { checkError = error.localizedDescription } }
             }
             guard !Task.isCancelled else { return }
@@ -241,6 +264,10 @@ final class InfoModel {
                 do {
                     try await ContentHash.add(to: file.url) { value in Task { @MainActor in if file.progress != nil { file.progress = value } } }
                     guard self.files.contains(where: { $0.id == file.id }) else { continue }
+                    file.progress = nil
+                    work = nil  // closing the earlier version would stop it
+                    closeEarlier()
+                    work = .adding
                     forget()
                     file.isReading = true
                     file.read()

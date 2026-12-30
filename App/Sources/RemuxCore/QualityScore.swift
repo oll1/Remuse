@@ -146,6 +146,7 @@ extension FileReport {
 
     /// Which of two files is better, and why
     public static func verdict(_ left: FileReport, _ right: FileReport) -> String {
+        if left.isEarlier || right.isEarlier { return "The \(left.isEarlier ? "left" : "right") side shows what this file said before an update. Picture and sound are only stored once, so they are the same." }
         let isDisc = isDiscVideo(left, right), a = left.score(isDisc), b = right.score(isDisc)
         let names = names(left, right)
         func advantages(_ x: Score, _ y: Score) -> String {

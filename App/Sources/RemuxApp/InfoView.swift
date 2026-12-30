@@ -54,12 +54,13 @@ struct InfoView: View {
                     Button("Check Again", systemImage: "arrow.clockwise") { info.library.read() }.help("Look for new and changed files").disabled(info.library.step != nil)
                 }
                 if !info.files.isEmpty {
-                    Picker("Page", selection: $info.page) {
+                    // There is only one picture
+                    if !info.showsEarlier { Picker("Page", selection: $info.page) {
                         Text("Details").tag(InfoModel.Page.details)
                         Text("Picture").tag(InfoModel.Page.picture)
                     }
                     .pickerStyle(.segmented)
-                    .help("Show the details or a frame of the video")
+                    .help("Show the details or a frame of the video") }
                     copyDetails
                     checksums
                 }
@@ -94,6 +95,10 @@ struct InfoView: View {
     /// What is needed less often
     private var more: some View {
         Menu("More", systemImage: "ellipsis.circle") {
+            ForEach(info.files.filter { !$0.isEarlier }) { file in
+                Button(info.files.count > 1 && !info.showsEarlier ? "Compare \(file.url.lastPathComponent) with Its Earlier Version" : "Compare with Earlier Version") { info.compareWithEarlier(file) }
+                    .disabled(file.report?.hasEarlier != true || info.showsEarlier || info.work != nil || info.isReading)
+            }
             Button("Compare Every Frame (reads everything)") { info.compare() }.disabled(!info.canCompare || info.work != nil || info.isReading)
             Button("Measure Dolby Vision Layers (reads everything)") { info.measure() }.disabled(info.toMeasure.isEmpty || info.work != nil || info.isReading)
             Divider()
@@ -103,7 +108,7 @@ struct InfoView: View {
             Divider()
             Button("Copy Report as Text") { info.copyText() }.disabled(info.isReading)
         }
-        .help("Compare every frame of two files, measure the Dolby Vision layers, get missing details from TMDB, or copy the report")
+        .help("Compare a file with an earlier version of its details, compare every frame of two files, measure the Dolby Vision layers, get missing details from TMDB, or copy the report")
     }
 
     @ViewBuilder private var checksums: some View {
@@ -164,6 +169,7 @@ struct InfoView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline) {
                 Text(file.url.lastPathComponent).font(.headline).lineLimit(3).textSelection(.enabled).help(file.url.path(percentEncoded: false))
+                if info.showsEarlier { Text(file.isEarlier ? "Earlier version" : "Now").font(.callout).foregroundStyle(.secondary).fixedSize() }
                 Button("Close", systemImage: "xmark.circle.fill") { info.close(file) }
                     .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary).help("Close this file")
             }
@@ -184,6 +190,7 @@ struct InfoView: View {
                         Columns {
                             Text(section.title).font(.headline)
                         } left: {
+                            if section.title == FileReport.generalTitle { earlier }
                             if section.title == FileReport.dolbyTitle { measuring(info.files.first) }
                             if section.title == FileReport.detailsTitle { reloading(info.files.first) }
                         } right: {
@@ -219,6 +226,15 @@ struct InfoView: View {
         }
     }
 
+    /// A link when a single file still contains what it said before an update
+    @ViewBuilder private var earlier: some View {
+        if info.files.count == 1, let file = info.files.first, file.report?.hasEarlier == true {
+            Button { info.compareWithEarlier(file) } label: { ActionLabel("Compare with Earlier Version", "clock.arrow.circlepath") }
+                .buttonStyle(.link).font(.callout).disabled(info.work != nil || info.isReading)
+                .help("This MP4 still contains the details from before an update. Shows them next to the present ones.")
+        }
+    }
+
     /// Not while something else reads or changes the file
     private func canReload(_ file: InfoFile) -> Bool { info.work == nil && !info.isReading && !model.items.contains { $0.url == file.url && $0.isWorking } }
     @ViewBuilder private func reloading(_ file: InfoFile?) -> some View {
@@ -249,7 +265,7 @@ struct InfoView: View {
                     Image(systemName: problem.canBeFixed ? "wrench.adjustable" : "exclamationmark.circle").foregroundStyle(.orange)
                 }
             }
-            if found.contains(where: \.canBeFixed) {
+            if found.contains(where: \.canBeFixed), !file.isEarlier {
                 Button("Fix in the Queue") { model.showInQueue(file.url) }.help("The points with a wrench can be repaired without converting again").padding(.top, 2)
             }
         }
