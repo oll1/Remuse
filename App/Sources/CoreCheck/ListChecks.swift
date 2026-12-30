@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 @testable import RemuxCore
 
@@ -54,4 +55,37 @@ func checkLists(in folder: URL) async throws {
     check("reload list: unsure files can be ticked", unsure.chosen.count == 2)
     let double = Library.rows([try video("Show - S01E01-E02.mkv")])[0], test = Library.rows([try video("Film (2020) (test 60 s).mkv")])[0], fine = Library.rows([files[0]])[0]
     check("reload list: files with a warning", double.reloadWarning?.contains("several episodes") == true && fine.reloadWarning == nil && double.canReload && fine.canReload && !test.canReload && !Library.rows([broken])[0].canReload)
+}
+
+/// The disk image of a new version
+func checkUpdate(in folder: URL) async throws {
+    let fm = FileManager.default, target = folder.appendingPathComponent("Updates")
+    try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+    func release(_ url: String, digest: String = "\"sha256:" + String(repeating: "a", count: 64) + "\"", name: String = "Remuse.dmg", size: Int = 9) throws -> Release {
+        try Release.parse(Data(#"{"tag_name":"2026.12.abc","html_url":"https://github.com/oll1/Remuse/releases/tag/x","created_at":"2026-12-26T10:00:00Z","assets":[{"name":"\#(name)","size":\#(size),"browser_download_url":"\#(url)","digest":\#(digest)}]}"#.utf8))
+    }
+    let good = "https://github.com/oll1/Remuse/releases/download/2026.12.abc/Remuse.dmg"
+    let refused = try [release("http" + good.dropFirst(5)), release("https://example.com/oll1/Remuse/releases/download/x/Remuse.dmg"), release("https://github.com/other/Remuse/releases/download/x/Remuse.dmg"), release(good, digest: "null"), release(good, digest: "\"md5:1\""), release(good, name: "Other.dmg"), release(good, size: 0)]
+    check("update: only the disk image of Remuse with a checksum", try release(good).hasInstaller && refused.allSatisfy { !$0.hasInstaller })
+    await fails("update: message without a disk image", containing: "download page") { _ = try await refused[3].download(to: target) { _ in } }
+
+    let source = folder.appendingPathComponent("source.dmg"), data = Data((0..<300_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+    try data.write(to: source)
+    let digest = "sha256:" + SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    func asset(_ digest: String, size: Int = 300_000, url: URL? = nil) -> Release.Asset { .init(name: "Remuse.dmg", size: Int64(size), url: url ?? source, digest: digest) }
+    let file = try await Release.download(asset(digest), version: "2026.12.a/b", to: target) { _ in }
+    let quarantine = try file.resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties
+    check("update: downloaded and checked", try Data(contentsOf: file) == data && file.lastPathComponent == "Remuse 2026.12.a_b.dmg")
+    check("update: macOS checks it like any download", quarantine?[kLSQuarantineAgentNameKey as String] as? String == "Remuse", "\(quarantine ?? [:])")
+    let again = try await Release.download(asset(digest, url: folder.appendingPathComponent("gone")), version: "2026.12.a/b", to: target) { _ in }
+    check("update: not downloaded twice", again == file)
+    let wrong = "sha256:" + String(repeating: "0", count: 64)
+    await fails("update: wrong checksum", containing: "damaged") { _ = try await Release.download(asset(wrong), version: "2", to: target) { _ in } }
+    await fails("update: wrong size", containing: "damaged") { _ = try await Release.download(asset(digest, size: 5), version: "2", to: target) { _ in } }
+    let left = try fm.contentsOfDirectory(atPath: target.path)
+    check("update: nothing is left behind", left == [file.lastPathComponent], "\(left)")
+    let stopped = Task { try await Release.download(asset(digest), version: "3", to: target) { _ in } }
+    stopped.cancel()
+    let result = await stopped.result, rest = try fm.contentsOfDirectory(atPath: target.path)
+    check("update: cancelled", (try? result.get()) == nil && rest.count == 1, "\(result)")
 }

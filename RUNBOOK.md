@@ -193,7 +193,7 @@ After a change, commit and push to `main`.
 
 **Installer for the other Macs.** `./App/make-installer.sh` builds the app and puts it into `App/build/Remuse.dmg`. Open it on the other Mac, drag Remuse to Applications, and install ffmpeg there with `brew install ffmpeg`. Apple has to check the disk image, otherwise macOS blocks it. That needs a login, saved once with `xcrun notarytool store-credentials remuse --team-id <team ID>` and an app-specific password from account.apple.com. For an update, quit Remuse and replace the app in the same way.
 
-**New versions.** Remuse asks GitHub for the latest release when it starts, and once a day while it stays open. A notice at the bottom of the window links to the download page. The settings show the result and can turn this off.
+**New versions.** Remuse asks GitHub for the latest release when it starts, and once a day while it stays open. A notice at the bottom of the window tells about a newer one. **Download and Open** gets the disk image, compares it with the checksum from GitHub and opens it in Finder. Then quit Remuse, drag the new version to Applications and choose Replace. Nothing is downloaded without a click. The settings show the result too and can turn this off. The disk image is kept in `~/Library/Caches` and deleted when Remuse starts the next time.
 
 **Releases.** `make-installer.sh` also uploads the installer to the [releases on GitHub](https://github.com/oll1/Remuse/releases). All changes must be committed and pushed first, otherwise it only builds the disk image and says why it wasn't published. It needs the GitHub command line tool, logged in with `gh auth login`. `build.sh` alone publishes nothing.
 
@@ -386,7 +386,7 @@ Check what is listed before deleting it.
 | One release for Apple silicon and Intel | Each Mac runs its own version. Two releases would only save about half of an 8 MB download, and people could pick the wrong one |
 | Releases are compared by the date of their commit | Versions contain a commit and can't be sorted. `build.sh` writes the date into the app |
 | The view icons (Convert, Rip, Info) are in the middle | They were at the left for a day (commit `0340212`), but moved when switching views, because only the Convert view has a sidebar. The "…" menu of the Info view saves space instead |
-| The app only tells about new versions and doesn't install them | Replacing itself would need more code or an extra framework |
+| The app downloads and opens new versions, but doesn't install them | Replacing itself would need more code or an extra framework. The disk image is marked as a download, so macOS checks its signature as usual |
 | The app is signed with Developer ID when `build.sh` finds the profile and certificate, otherwise for this Mac only | iCloud Keychain needs the profile. Without a developer account the app still works, but each Mac has its own TMDB key |
 
 ## Open points

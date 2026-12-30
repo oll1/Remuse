@@ -1,3 +1,4 @@
+import AppKit
 import Observation
 import RemuxCore
 import SwiftUI
@@ -15,6 +16,30 @@ final class UpdateModel {
     let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
     /// Written by build.sh, missing when it was built without Git
     let commitDate = (Bundle.main.infoDictionary?["RemuseCommitDate"] as? String).flatMap { try? Date($0, strategy: .iso8601) }
+
+    enum Download: Equatable { case none, loading(Double), opened(URL), failed(String) }
+    private(set) var download = Download.none
+    @ObservationIgnored private var loading: Task<Void, Never>?
+    /// Emptied when the app starts
+    private static let folder = URL.cachesDirectory.appendingPathComponent(Bundle.main.bundleIdentifier ?? "Remuse").appendingPathComponent("Updates")
+    static func removeOld() { try? FileManager.default.removeItem(at: folder) }
+
+    /// Gets the disk image and opens it in Finder
+    func downloadAndOpen() {
+        guard case .newer(let release) = answer else { return }
+        if case .loading = download { return }
+        download = .loading(0)
+        loading = Task {
+            do {
+                let file = try await release.download(to: Self.folder) { value in
+                    Task { @MainActor in if case .loading(let old) = self.download, value > old { self.download = .loading(value) } }
+                }
+                guard NSWorkspace.shared.open(file) else { throw RemuxError("The disk image could not be opened.") }
+                download = .opened(file)
+            } catch { download = Task.isCancelled || error is CancellationError ? .none : .failed(error.localizedDescription) }
+        }
+    }
+    func cancel() { loading?.cancel() }
 
     func checkIfDue() {
         guard Preferences.checksForUpdates, lastCheck.map({ Date().timeIntervalSince($0) > 86_400 }) ?? true else { return }
@@ -40,15 +65,45 @@ struct UpdateNotice: View {
         if case .newer(let release) = updates.answer, !updates.isHidden {
             HStack(spacing: 10) {
                 Image(systemName: "arrow.down.circle.fill").foregroundStyle(.tint)
-                Text("Version \(release.version) of Remuse is available.")
+                switch updates.download {
+                case .none: Text("Version \(release.version) of Remuse is available.")
+                case .loading: Text("Downloading version \(release.version)…")
+                case .opened: Text("Quit Remuse, then drag the new version to Applications and choose Replace.")
+                case .failed(let text): Text(text).foregroundStyle(Readable(color: .red)).textSelection(.enabled)
+                }
                 Spacer()
-                Link("Open Download Page", destination: release.page)
-                Button("Later") { updates.isHidden = true }.help("Remuse tells you again when it starts the next time")
+                UpdateButtons(updates: updates, release: release)
+                if case .loading = updates.download {} else {
+                    Button("Later") { updates.isHidden = true }.help("Remuse tells you again when it starts the next time")
+                }
             }
             .font(.callout)
             .padding(.horizontal).padding(.vertical, 8)
             .background(.bar)
             .overlay(alignment: .top) { Divider() }
+        }
+    }
+}
+
+/// Downloading, and what comes after it
+struct UpdateButtons: View {
+    let updates: UpdateModel
+    let release: Release
+
+    var body: some View {
+        switch updates.download {
+        case .loading(let value):
+            ProgressView(value: value).frame(width: 120)
+            Button("Cancel") { updates.cancel() }
+        case .opened(let file):
+            Button("Open Again") { if !NSWorkspace.shared.open(file) { updates.downloadAndOpen() } }
+            Button("Quit Remuse") { NSApp.terminate(nil) }
+        case .none, .failed:
+            Link("What's New", destination: release.page).help("Opens the page of this version on GitHub")
+            if release.hasInstaller {
+                Button(updates.download == .none ? "Download and Open" : "Try Again") { updates.downloadAndOpen() }
+                    .help("Downloads the disk image, checks it and opens it in Finder")
+            }
         }
     }
 }
@@ -67,7 +122,15 @@ struct UpdateSection: View {
                 Text("Version \(updates.version)")
                 Text(status)
             }
-            if case .newer(let release) = updates.answer { Link("Download version \(release.version)", destination: release.page) }
+            if case .newer(let release) = updates.answer {
+                LabeledContent {
+                    HStack { UpdateButtons(updates: updates, release: release) }
+                } label: {
+                    Text("Version \(release.version)")
+                    if case .failed(let text) = updates.download { Text(text) }
+                    if case .opened = updates.download { Text("Quit Remuse, then drag the new version to Applications and choose Replace.") }
+                }
+            }
         } header: {
             Text("Updates")
         }

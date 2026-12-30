@@ -43,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         SubtitleStore.removeOld()
+        UpdateModel.removeOld()
         model.tools.check()
         model.updates.checkIfDue()
         let bar = QueueTouchBar(model: model)
