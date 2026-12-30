@@ -117,7 +117,7 @@ struct InfoView: View {
             .disabled(!info.canAdd || !hasTool || isInUse)
         let isFine = !info.verified.isEmpty && info.verified.allSatisfy(\.isSame), isDamaged = !info.verified.isEmpty && !isFine
         Button("Check for Damage", systemImage: isFine ? "checkmark.shield.fill" : isDamaged ? "exclamationmark.shield.fill" : "checkmark.shield") { info.verify() }
-            .help(isFine ? "Checked: nothing has changed. Click to check again." : "Check for Damage: compares picture and sound with the checksums in the file. Takes minutes for big files.")
+            .help(isFine ? "Checked: nothing has changed. Click to check again." : "Check for Damage: compares picture and sound with the checksums and the unique ID in the file. Takes minutes for big files.")
             .foregroundStyle(isFine ? AnyShapeStyle(.green) : isDamaged ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary))
             .disabled(!info.canVerify)
     }

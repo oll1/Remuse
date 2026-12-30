@@ -215,6 +215,13 @@ public struct ContentHash: Sendable, Equatable {
         .init(text: isSame ? "Not changed since \(added ?? "the conversion")" : isBroken ? "Can't be checked, the stored checksum is damaged" : "Damaged, or changed by another program", isSame: isSame)
     }
 
+    /// Whether the ID in the file is the one that its picture and sound give now
+    func idNote(_ stored: String, _ now: ContentHash) -> FrameCheck.Line {
+        // Until December 27, 2026, the audio tracks were not sorted for the ID
+        if stored == now.id || (stored == id(audio) && id == now.id) { return .init(text: "Valid, fits the picture and sound", isSame: true) }
+        return .init(text: id == now.id ? "Not valid, the ID itself is damaged" : isSame(now) == true ? "No longer valid, audio tracks were added or removed" : "Not valid for this picture and sound", isSame: false)
+    }
+
     public func lines(_ now: ContentHash) -> [FrameCheck.Line] {
         let since = added.map { "\($0), when its checksum was added" } ?? "the conversion"
         func line(_ what: String, _ isSame: Bool) -> FrameCheck.Line {

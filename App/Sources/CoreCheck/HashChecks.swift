@@ -67,7 +67,10 @@ func checkStoredHashes(_ output: URL, source: URL, in folder: URL) async throws 
     checked.currentHash = try await stored.current(mp4)
     func notes(_ a: FileReport, _ b: FileReport?) -> [FrameCheck.Line?] { FileReport.sections(a, b).flatMap(\.lines).filter { $0.label == "Checksum (XXH3)" }.map { b == nil ? $0.leftNote : $0.rightNote } }
     check("hash: result next to each checksum", notes(report, nil) == [nil, nil] && notes(checked, nil) == [stored.note(true), stored.note(true)] && notes(plain, checked) == notes(checked, nil), "\(notes(checked, nil))")
+    func idNote(_ r: FileReport) -> FrameCheck.Line? { FileReport.sections(r, nil).flatMap(\.lines).first { $0.label == "Unique ID" }?.leftNote }
+    check("id: valid after the check", idNote(report) == nil && idNote(checked)?.isSame == true && idNote(checked)?.text.hasPrefix("Valid") == true)
     checked.currentHash = .init(video: stored.video, audio: [a])
+    check("id: not valid for other sound", idNote(checked)?.isSame == false)
     check("hash: only the damaged track is marked", notes(checked, nil).map { $0?.isSame } == [true, false] && later.note(true).text == "Not changed since 2026-12-27")
     // First seen by the damage check, then edited
     let sums = DamageCheck(nil)
@@ -189,6 +192,9 @@ private func checkMatching() {
     // The ID of the first version was made without sorting
     let first = "\(SHA256.hash(data: Data("xxh3-128 video=\(v) audio=\(b),\(a)".utf8)).map { String(format: "%02x", $0) }.joined())"
     check("match: ID of the first version", ContentHash(tags: ["REMUSE_HASH": old.text, "remuse_id": first])?.isBroken == false && first != old.id)
+    check("id: valid in another order, and from the first version", stored.idNote(stored.id, moved).isSame && old.idNote(first, old).isSame && !old.idNote(first, stored).isSame)
+    check("id: tracks were removed or added", [removed, added].allSatisfy { !stored.idNote(stored.id, $0).isSame && stored.idNote(stored.id, $0).text.contains("added or removed") })
+    check("id: damaged by itself", stored.idNote(String(repeating: "0", count: 64), stored).text.contains("itself is damaged") && !stored.idNote(stored.id, both).isSame)
     let broken = ContentHash(tags: ["REMUSE_HASH": stored.text.replacingOccurrences(of: a, with: bad), "REMUSE_ID": stored.id])
     check("match: damaged checksums are not damaged sound", broken?.isBroken == true && broken?.isSame(stored) == nil && broken?.lines(stored).contains { $0.text.contains("can't be checked") } == true && broken?.lines(stored).contains { $0.text.contains("is damaged, or") } == false)
 }

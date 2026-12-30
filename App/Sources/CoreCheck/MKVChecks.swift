@@ -73,7 +73,7 @@ func checkMKVs(in folder: URL) async throws {
     var report = try await FileReport.read(mkv)
     let shown = FileReport.sections(report, nil).flatMap(\.lines).filter { $0.label == "Checksum (XXH3)" }.map(\.left)
     report.currentHash = try await stored.current(mkv)
-    check("mkv: shown in the report", shown == [stored.video] + stored.audio && report.hasChecksums && FileReport.sections(report, nil).flatMap(\.lines).filter { $0.leftNote?.isSame == true }.count == 3, "\(shown)")
+    check("mkv: shown in the report", shown == [stored.video] + stored.audio && report.hasChecksums && FileReport.sections(report, nil).flatMap(\.lines).filter { $0.leftNote?.isSame == true }.map(\.label) == ["Unique ID"] + [String](repeating: "Checksum (XXH3)", count: 3), "\(shown)")
 
     // The MP4 remembers what it was made from
     let info = try await MediaInfo.read(mkv)

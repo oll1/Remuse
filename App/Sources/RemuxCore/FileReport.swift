@@ -451,6 +451,12 @@ public struct FileReport: Sendable {
     /// Says when the file next to it is the one that this one was made from
     private func general(next other: FileReport?, _ side: String) -> [Row] {
         general.map { row in
+            // Not the ID that every MKV has, which says nothing about the content
+            if row.label == Self.idLabel, row.value.count == 64, let contentHash, let currentHash {
+                var row = row
+                row.note = contentHash.idNote(row.value, currentHash)
+                return row
+            }
             // The other file may only have the ID of the other kind, which says nothing
             guard row.label == Self.originLabel, let ids = other?.ids.filter({ $0.count == row.value.count }), !ids.isEmpty else { return row }
             var row = row

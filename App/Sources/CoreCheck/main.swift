@@ -24,8 +24,8 @@ try fm.createDirectory(at: dir, withIntermediateDirectories: true)
 defer { try? fm.removeItem(at: dir) }
 func file(_ name: String) -> URL { dir.appendingPathComponent(name) }
 
-// Only one part, while working on it: swift run CoreCheck details (or reload, repair, scenes)
-let parts: [(name: String, run: (URL) async throws -> Void)] = [("details", checkMKVDetails), ("reload", checkReload), ("repair", checkRepair), ("scenes", checkScenes)]
+// Only one part, while working on it: swift run CoreCheck details (or mkv, reload, repair, scenes)
+let parts: [(name: String, run: (URL) async throws -> Void)] = [("mkv", checkMKVs), ("details", checkMKVDetails), ("reload", checkReload), ("repair", checkRepair), ("scenes", checkScenes)]
 if case let chosen = parts.filter({ CommandLine.arguments.contains($0.name) }), !chosen.isEmpty {
     for part in chosen { try await part.run(file(part.name)) }
     print("\(failures) checks failed")
