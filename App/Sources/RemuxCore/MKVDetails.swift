@@ -11,6 +11,7 @@ public enum MKVDetails {
         ("season_number", .init(level: 60, name: "PART_NUMBER"), "season/part_number"), ("episode_sort", .init(level: 50, name: "PART_NUMBER"), "track"),
         ("date", .init(level: 50, name: "DATE_RELEASED"), "date_released"), ("genre", .init(level: 50, name: "GENRE"), "genre"),
         ("synopsis", .init(level: 50, name: "SUMMARY"), "summary"), ("description", .init(level: 50, name: "DESCRIPTION"), "description"),
+        (JobSettings.tmdbTag, .init(level: 50, name: "TMDB"), "tmdb"),
     ]
     private static let onlySeries = ["show", "network", "season_number", "episode_sort"]
 
@@ -24,7 +25,7 @@ public enum MKVDetails {
         }
         if let long = found["synopsis"], found["description"] == nil { found["description"] = JobSettings.short(long) }
         guard !found.isEmpty else { return rest }
-        let isSeries = found["show"] != nil
+        let isSeries = found["show"] != nil || found[JobSettings.tmdbTag]?.hasPrefix("tv/") == true
         found["media_type"] = isSeries ? "10" : "9"
         found["hd_video"] = "\(flag)"
         if isSeries, let season = Int(found["season_number"] ?? ""), let episode = Int(found["episode_sort"] ?? "") { found["episode_id"] = String(format: "S%02dE%02d", season, episode) }
@@ -51,6 +52,7 @@ public enum MKVDetails {
         }
         s.description = tag("synopsis").isEmpty ? tag("description") : tag("synopsis")
         s.date = tag("date"); s.genre = tag("genre"); s.network = tag("network")
+        s.useTMDB(tag(JobSettings.tmdbTag))
         return s
     }
 
@@ -73,6 +75,11 @@ public enum MKVDetails {
         }, uniquingKeysWith: { a, _ in a }), poster, to: mkv)
     }
 
+    /// Only these. All other details stay as they are.
+    static func write(_ changes: [Metadata.Change], poster: Poster?, to mkv: URL) async throws {
+        try await write(Dictionary(changes.map { ($0.key, $0.value) }, uniquingKeysWith: { a, _ in a }), poster, to: mkv)
+    }
+
     private static func write(_ values: [String: String], _ cover: Poster?, to url: URL) async throws {
         guard MKVTags.isSupported(url) else { throw RemuxError("This is not an MKV.") }
         guard FileManager.default.isWritableFile(atPath: url.path) else { throw RemuxError("\(url.lastPathComponent) is write-protected.") }
@@ -91,7 +98,8 @@ public enum MKVDetails {
         for (key, others) in [("title", ["TITLE"]), ("date", ["DATE"]), ("synopsis", ["DESCRIPTION", "SYNOPSIS"])] where values[key] != nil {
             drop += others.map { Tag(level: 50, name: $0) }
         }
-        if values["media_type"] == "9" { drop += names.filter { onlySeries.contains($0.apple) }.map(\.tag) }
+        // The ID would still say that it is an episode
+        if values["media_type"] == "9" { drop += names.filter { onlySeries.contains($0.apple) || $0.apple == JobSettings.tmdbTag }.map(\.tag) }
         let before = try await MediaInfo.read(url), (title, dropped, added, wanted) = (values["title"], drop, add, values)
         // Not stopped halfway when the task is cancelled
         try await Task.detached { try await MKVTags.edit(url, before, title: title, drop: dropped, add: added, cover: cover) { after in

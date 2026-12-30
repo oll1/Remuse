@@ -239,18 +239,23 @@ public struct FileReport: Sendable {
             matroskaID: matroskaID, contentHash: hash)
     }
 
+    public static let detailsTitle = "Details"
     private static func details(_ tags: [String: String]) -> [Row] {
         var tags = tags
+        if let id = tags.removeValue(forKey: JobSettings.tmdbTag) { tags["tmdb_id"] = id }  // from an MKV
         for key in ["title", "encoder", "creation_time", "major_brand", "minor_version", "compatible_brands"] + ContentHash.tags.map({ $0.lowercased() }) { tags[key] = nil }
         if tags["synopsis"] == tags["description"] { tags["synopsis"] = nil }
         let names = [
             ("media_type", "Type"), ("show", "Series"), ("season_number", "Season"), ("episode_sort", "Episode"), ("episode_id", "Episode ID"), ("date", "Date"), ("genre", "Genre"), ("network", "Network"), ("itunextc", "Rating"),
-            ("hd_video", "HD/4K flag"), ("description", "Description"), ("synopsis", "Long description"), ("comment", "Comment"),
+            ("hd_video", "HD/4K flag"), ("description", "Description"), ("synopsis", "Long description"), ("comment", "Comment"), ("tmdb_id", tmdbLabel),
         ]
         let values = ["media_type": ["9": "Movie", "10": "TV show"], "hd_video": ["0": "SD", "1": "720p", "2": "1080p", "3": "4K"]]
         let known = names.compactMap { key, name in tags.removeValue(forKey: key).map { Row(name, key == "itunextc" ? rating($0) : values[key]?[$0] ?? $0) } }
         return (known + tags.sorted { $0.key < $1.key }.flatMap { appleList($0.key, $0.value) ?? [Row($0.key, $0.value)] }).filter { !$0.value.isEmpty }
     }
+    public static let tmdbLabel = "TMDB ID"
+    /// Details can be added to these files
+    public var canReload: Bool { DetailsReload.isSupported(url) }
     /// Apple's tag "iTunEXTC", such as "us-tv|TV-MA|600|Violence": system, rating, a number to sort by, and reasons.
     /// Any other text stays as it is.
     static func rating(_ text: String) -> String {
@@ -481,9 +486,9 @@ public struct FileReport: Sendable {
     /// The score is left out while something is still being read, because it would change.
     public static func sections(_ left: FileReport?, _ right: FileReport?, withScore: Bool = true) -> [Section] {
         let isPair = left != nil && right != nil
-        func section(_ title: String, _ a: [Row]?, _ b: [Row]?, isMissing: Bool = false, always: String? = nil) -> Section? {
+        func section(_ title: String, _ a: [Row]?, _ b: [Row]?, isMissing: Bool = false, always: String? = nil, isKept: Bool = false) -> Section? {
             let a = a ?? [], b = b ?? []
-            guard !a.isEmpty || !b.isEmpty else { return nil }
+            guard !a.isEmpty || !b.isEmpty || isKept else { return nil }
             func row(_ rows: [Row], _ label: String) -> Row? { rows.first { $0.label == label } }
             // Rows that only one file has stay where they belong
             var labels = a.map(\.label), place = 0
@@ -508,7 +513,8 @@ public struct FileReport: Sendable {
         let isDisc = isDiscVideo(left, right)
         var all = [
             withScore ? section("Quality", left?.scoreRows(isDisc), right?.scoreRows(isDisc)) : nil, section("General", left?.general(next: right, "right"), right?.general(next: left, "left"), always: idLabel),
-            section("Details", left?.tags, right?.tags),
+            // Also without details, because they can be added there
+            section(detailsTitle, left?.tags, right?.tags, isKept: left?.canReload == true || right?.canReload == true),
             section("Video", left?.checkedVideo(isDisc), right?.checkedVideo(isDisc)), section(dolbyTitle, left?.dolbyRows, right?.dolbyRows),
         ].compactMap { $0 }
         all += tracks("Audio", left?.checkedAudio ?? [], right?.checkedAudio ?? [], [

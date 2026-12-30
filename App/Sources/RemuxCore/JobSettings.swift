@@ -13,6 +13,8 @@ public struct JobSettings: Sendable, Equatable {
     public var series = "", season = 1, episode = 1, episodeTitle = ""  // TV show
     public var description = "", genre = "", network = ""
     public var date = ""  // release or first broadcast, e.g. 2015-01-31
+    /// The movie or series on TMDB, such as "movie/916224" or "tv/1399". Matroska has the same form.
+    public private(set) var tmdb = ""
     /// The first track, which players use by default
     public var audioTrack = 0
     /// More tracks, for example in another language
@@ -60,7 +62,7 @@ public struct JobSettings: Sendable, Equatable {
     private var detailTags: [String] {
         let released = trimmed(date).isEmpty && kind == .movie ? trimmed(year) : trimmed(date)
         let values = [("date", released), ("genre", trimmed(genre)), ("network", kind == .tvShow ? trimmed(network) : "")]
-        return descriptionTags + values.filter { !$0.1.isEmpty }.map { "\($0.0)=\($0.1)" }
+        return (tmdbID == nil ? [] : ["\(Self.tmdbTag)=\(tmdb)"]) + descriptionTags + values.filter { !$0.1.isEmpty }.map { "\($0.0)=\($0.1)" }
     }
 
     /// Apple has a short description (up to 255 bytes) and a long one
@@ -77,6 +79,24 @@ public struct JobSettings: Sendable, Equatable {
         if let space = short.lastIndex(of: " ") { short = String(short[..<space]) }
         return short + "…"
     }
+
+    // MARK: TMDB
+
+    /// Tag for `tmdb` in MP4s. It is not one of Apple's.
+    static let tmdbTag = "TMDB_ID"
+    private var tmdbStart: String { kind == .movie ? "movie/" : "tv/" }
+    /// Nil when nothing was chosen or found yet, or when it belongs to the other kind
+    public var tmdbID: Int? {
+        get { tmdb.hasPrefix(tmdbStart) ? Int(tmdb.dropFirst(tmdbStart.count)) : nil }
+        set { tmdb = newValue.map { "\(tmdbStart)\($0)" } ?? "" }
+    }
+    /// From a tag. Anything else than an ID of the same kind is ignored.
+    mutating func useTMDB(_ tag: String) {
+        tmdb = trimmed(tag)
+        tmdbID = tmdbID.flatMap { $0 > 0 ? $0 : nil }
+    }
+    /// The page of an ID on TMDB
+    public static func tmdbPage(_ id: String) -> URL? { id.wholeMatch(of: #/(movie|tv)/[1-9][0-9]*/#) == nil ? nil : URL(string: "https://www.themoviedb.org/\(id)") }
 
     // MARK: Suggestions from the file name
 

@@ -63,7 +63,7 @@ extension FileReport {
         for file in [left, right].compactMap({ $0 }) where !file.problems.isEmpty {
             all.append("Worth a look in \(file.url.lastPathComponent)\n" + file.problems.map { "- \($0.text)" }.joined(separator: "\n"))
         }
-        for section in sections(left, right) {
+        for section in sections(left, right) where !section.lines.isEmpty {
             all.append(section.title + "\n" + section.lines.map { line in
                 let l = line.left ?? "–", r = line.right ?? "–"
                 return "- \(line.label): " + (right == nil || l == r ? l : "\(l) | \(r)")

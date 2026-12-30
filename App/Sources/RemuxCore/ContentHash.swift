@@ -93,8 +93,8 @@ public struct ContentHash: Sendable, Equatable {
         return storedID(info.tags) == hash.id && (!hash.kinds.isEmpty || hash.audio.count != info.audio.count)
     }
 
-    /// Room for the tag in the index, see `TrackNames.placeholder`
-    static func room(audio: Int) -> Int { 520 + 60 * audio }
+    /// Room for the tags in the index, also for the ID on TMDB, see `TrackNames.placeholder`
+    static func room(audio: Int) -> Int { 640 + 60 * audio }
 
     /// Puts the tags into the free room of a new MP4, so that the index can stay at the start
     /// `source`: the ID of the file it was made from

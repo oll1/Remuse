@@ -204,7 +204,7 @@ extension FileReport {
     /// Labels of what `mkv` doesn't have, or has with another value
     func newDetails(for mkv: FileReport) -> [String] {
         // Those that follow from the rest are not stored in MKVs
-        let labels = ["Series", "Season", "Episode", "Date", "Genre", "Network", "Description", "Long description"]
+        let labels = ["Series", "Season", "Episode", "Date", "Genre", "Network", "Description", "Long description", Self.tmdbLabel]
         func plain(_ s: String?) -> String { (s ?? "").replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines) }
         var found: [String] = []
         if let title = value("Title"), plain(title) != plain(mkv.value("Title")) { found.append("Title") }

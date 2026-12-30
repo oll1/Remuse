@@ -31,7 +31,9 @@ final class QueueItem: Identifiable {
     var fullCheck: FullCheck?
     var isWorking: Bool { state == .running || fullCheck == .running }
     /// Movie or series on TMDB
-    var tmdbID: Int?
+    var tmdbID: Int? { get { settings.tmdbID } set { settings.tmdbID = newValue } }
+    /// The one that was in the file
+    @ObservationIgnored var storedTMDB = ""
     /// Last answer from TMDB, nil before the first search
     var found: TMDB.Details?
     var lookUpMessage: String?
@@ -173,6 +175,7 @@ final class QueueModel {
     let tools = ToolsModel()
     let updates = UpdateModel()
     let repair = RepairModel()
+    let reload = ReloadModel()
     /// Applies to all files
     var replaceExisting = Preferences.replaceExisting { didSet { Preferences.replaceExisting = replaceExisting } }
     /// Applies to all files
@@ -218,7 +221,7 @@ final class QueueModel {
         guard let path = item.found?.poster, !path.isEmpty else { return nil }
         return try await poster(path)
     }
-    private func poster(_ path: String) async throws -> Poster {
+    func poster(_ path: String) async throws -> Poster {
         let loading = posters[path] ?? Task { try await Poster.load(path) }
         posters[path] = loading
         do { return try await loading.value } catch { posters[path] = nil; throw error }
@@ -240,6 +243,7 @@ final class QueueModel {
         watchLengths()
         info.library.queue = self
         repair.queue = self
+        reload.queue = self
     }
 
     // MARK: Files that were converted before
@@ -356,6 +360,7 @@ final class QueueModel {
             let isFinished = Metadata.isSupported(item.url), known = Metadata.known(info)
             item.stored = isFinished ? Metadata.settings(of: info) : nil
             item.settings = known.settings
+            item.storedTMDB = known.settings.tmdb
             Preferences.applyDefaults(to: &item.settings)
             let rip = ripped.removeValue(forKey: Self.key(item.url))
             if let rip {
@@ -673,7 +678,7 @@ final class QueueModel {
         return task
     }
 
-    private func details(_ id: Int, _ s: JobSettings, key: String) async throws -> TMDB.Details {
+    func details(_ id: Int, _ s: JobSettings, key: String) async throws -> TMDB.Details {
         if s.kind == .movie { return try await TMDB(key: key).movie(id) }
         var details = try await seriesDetails(id, key: key)
         let episode = try await episodeDetails(id, s, key: key)
@@ -685,6 +690,7 @@ final class QueueModel {
     /// Without TMDB, the names chosen for the disc are stored. Returns what went wrong with the rest.
     func addDetails(to file: URL, _ settings: JobSettings, tmdbID: Int?) async throws -> String? {
         var s = settings, picture: Poster?, problem: String?
+        s.tmdbID = tmdbID
         if let key = Preferences.tmdbKey, let tmdbID {
             do {
                 let found = try await details(tmdbID, s, key: key)
@@ -702,11 +708,11 @@ final class QueueModel {
         // Everything comes from the damaged MP4
         guard item.replaces == nil, let key = Preferences.tmdbKey, item.settings.problem == nil else { return }
         let s = item.settings
-        if item.onlyUpdates || item.inMKV != nil, item.tmdbID == nil {
+        if item.onlyUpdates || item.inMKV != nil, item.tmdbID == nil || s.tmdb == item.storedTMDB {
             // Nothing is missing, or it could be a private video that only has the same name as a movie
             // Episodes are always looked up, because their length shows whether the number is right
-            let isComplete = ![s.description, s.date, s.genre].contains("") && (!addsPoster || item.info?.hasCover == true)
-            if s.kind == .movie, isComplete || (item.onlyUpdates && s.year.isEmpty) { return }
+            let isComplete = ![s.description, s.date, s.genre, s.tmdb].contains("") && (!addsPoster || item.info?.hasCover == true)
+            if s.kind == .movie, isComplete || (item.onlyUpdates && s.year.isEmpty && s.tmdb.isEmpty) { return }
         }
         // Ignore the answer when something else was entered in the meantime
         func isCurrent() -> Bool {

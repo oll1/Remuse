@@ -34,6 +34,7 @@ func checkMKVDetails(in folder: URL) async throws {
     var s = JobSettings.suggested(for: before)
     check("details: other tags of an MKV don't replace its name", Metadata.known(before).settings.episodeTitle == "" && s.series == "Show (2011)" && s.episode == 4)
     (s.episodeTitle, s.genre, s.date, s.network) = ("Fog & \"Signal\"", "Drama", "2019-05-05", "HBO")
+    s.tmdbID = 1399
     s.description = "Line one ü <x>\nline two. " + String(repeating: "More of the story. ", count: 30).trimmingCharacters(in: .whitespaces)
     try await MKVDetails.write(s, poster: jpg, to: mkv)
     var now = try await MediaInfo.read(mkv)
@@ -50,6 +51,8 @@ func checkMKVDetails(in folder: URL) async throws {
     let mp4 = try await Converter(info: now, settings: known.settings, outputFolder: folder, replaceExisting: true, poster: written) { _ in }.run().file
     let made = try await MediaInfo.read(mp4), inside = try await Poster.inside(mp4)
     check("details: same in the MP4", Metadata.settings(of: made).description == s.description && inside == jpg && made.audio.count == 1 && made.videoCodec == "hevc" && made.tags["show"] == s.series)
+    let start = try Data(contentsOf: mp4).prefix(200)
+    check("tmdb: ID goes from the MKV into the MP4", Metadata.known(made).settings.tmdbID == 1399 && made.tags["TMDB_ID"] == "tv/1399" && xml.contains("<Name>TMDB</Name>") && now.tags["TMDB"] == "tv/1399" && start.range(of: Data("moov".utf8)) != nil, "\(made.tags)")
     let left = try await FileReport.read(mkv), right = try await FileReport.read(mp4)
     check("details: report shows no difference", left.tags.filter { $0.label != "my_tag" } == right.tags.filter { $0.label.first?.isUppercase == true && $0.label != "Comment" } && left.hasDetails, "\(left.tags) \(right.tags)")
     _ = try await Metadata.update(mp4, [.init(key: "title", value: "My title"), .init(key: "genre", value: "Fantasy")], poster: png)
@@ -90,4 +93,80 @@ func checkMKVDetails(in folder: URL) async throws {
     await fails("details: only for MKVs", containing: "not an MKV") { try await MKVDetails.write(film, to: empty) }
     try fm.setAttributes([.posixPermissions: 0o444], ofItemAtPath: another.path)
     await fails("details: write-protected", containing: "write-protected") { try await MKVDetails.write(film, to: another) }
+}
+
+/// The ID on TMDB, and what is missing or different in a file
+func checkReload(in folder: URL) async throws {
+    let fm = FileManager.default, ffmpeg = try Tools.locate("ffmpeg")
+    try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+
+    var id = JobSettings()
+    id.useTMDB(" movie/8 ")
+    let movie = id.tmdbID
+    id.kind = .tvShow
+    check("tmdb: only for the same kind", movie == 8 && id.tmdbID == nil && !id.tags.contains { $0.hasPrefix("TMDB") })
+    id.tmdbID = 7
+    check("tmdb: chosen by hand", id.tmdb == "tv/7" && id.tags.contains("TMDB_ID=tv/7"))
+    let wrong = ["7", "movie/7", "tv/", "tv/0", "tv/-7", "tv/7/season", "tv/x"].filter { id.useTMDB($0); return !id.tmdb.isEmpty }
+    check("tmdb: other texts are ignored", wrong.isEmpty, "\(wrong)")
+    check("tmdb: page", JobSettings.tmdbPage("tv/7")?.absoluteString == "https://www.themoviedb.org/tv/7" && JobSettings.tmdbPage("tv/7?x") == nil && JobSettings.tmdbPage("person/7") == nil)
+
+    // An MP4 of another program, without the flag
+    let mp4 = folder.appendingPathComponent("Show (2015) - S01E01.mp4")
+    _ = try await ProcessRunner.output(ffmpeg, ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=3840x2160:r=24:d=1", "-f", "lavfi", "-i", "anoisesrc=d=1:seed=1", "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error", "-tag:v", "hvc1", "-c:a", "aac",
+        "-metadata", "genre=Old", "-metadata", "show=Show (2015)", "-metadata", "synopsis=It begins.", "-metadata", "date=2015-01-07T08:00:00Z", mp4.path])
+    try await ContentHash.add(to: mp4)
+    var info = try await MediaInfo.read(mp4), s = Metadata.known(info).settings
+    let hash = ContentHash.storedID(info.tags)
+    (s.episodeTitle, s.genre, s.description, s.date, s.tmdbID) = ("Pilot", "Drama", "It begins.", "2015-01-07", 7)
+    var rows = DetailsReload.rows(for: info, s)
+    check("reload: missing details", Set(rows.filter(\.isMissing).map(\.label)) == ["Title", "Season", "Episode", "Episode number", "Type", "TMDB ID", "HD/4K flag"] && rows.first { $0.label == "HD/4K flag" }?.new == "4K", "\(rows.map(\.label))")
+    check("reload: different details", rows.filter { !$0.isMissing }.map(\.label) == ["Genre"] && rows.first { $0.label == "Genre" }?.old == "Old")
+    try await DetailsReload.write(rows.filter(\.isMissing), to: mp4)
+    info = try await MediaInfo.read(mp4)
+    rows = DetailsReload.rows(for: info, s)
+    let fine = try await ContentHash.stored(in: mp4)?.check(mp4).allSatisfy(\.isSame)
+    check("reload: only the chosen ones are written", rows.map(\.label) == ["Genre"] && info.tags["genre"] == "Old" && info.tags["hd_video"] == "3" && Metadata.known(info).settings.tmdbID == 7, "\(info.tags)")
+    check("reload: checksums stay right", hash != nil && ContentHash.storedID(info.tags) == hash && fine == true)
+    let report = try await FileReport.read(mp4)
+    check("reload: ID in the report", report.tags.contains { $0.label == FileReport.tmdbLabel && $0.value == "tv/7" } && !report.tags.contains { $0.label == "tmdb_id" })
+    s.genre = ""
+    check("reload: nothing is removed", DetailsReload.rows(for: info, s).isEmpty)
+
+    // Another series chosen by hand
+    let base = Metadata.settings(of: info)
+    s = base
+    s.tmdbID = 9
+    check("tmdb: replaced by another choice", Metadata.changes(for: info, settings: s, base: base) == [.init(key: "TMDB_ID", value: "tv/9")])
+    s.tmdbID = nil
+    check("tmdb: removed with another name", Metadata.changes(for: info, settings: s, base: base) == [.init(key: "TMDB_ID", value: "")])
+    let renamed = folder.appendingPathComponent("Show (2016) - S01E01.mp4")
+    try fm.copyItem(at: mp4, to: renamed)
+    let other = Metadata.known(try await MediaInfo.read(renamed)).settings
+    check("tmdb: not used after the year was corrected", other.series == "Show (2016)" && other.tmdb.isEmpty)
+
+    // It was a movie after all
+    var film = JobSettings()
+    (film.title, film.year, film.tmdbID) = ("Fog", "2015", 8)
+    try await DetailsReload.write(DetailsReload.rows(for: info, film), to: mp4)
+    info = try await MediaInfo.read(mp4)
+    let now = Metadata.known(info).settings
+    check("reload: episode becomes a movie", now.kind == .movie && now.title == "Fog" && now.tmdb == "movie/8" && info.tags["show"] == nil && info.tags["season_number"] == nil && info.tags["date"] != nil, "\(info.tags)")
+
+    guard await ToolStatus.mkvToolNix().works else { return print("  MKVToolNix is missing, so MKVs are not checked") }
+    let mkv = folder.appendingPathComponent("Show (2015) - S01E02.mkv")
+    _ = try await ProcessRunner.output(ffmpeg, ["-v", "error", "-y", "-i", mp4.path, "-map_metadata", "-1", "-c", "copy", "-metadata", "title=Disc 3", "-metadata", "MY_TAG=x", "-metadata", "GENRE=Old", mkv.path])
+    info = try await MediaInfo.read(mkv)
+    s = Metadata.known(info).settings
+    (s.kind, s.series, s.season, s.episode, s.episodeTitle, s.genre, s.description, s.tmdbID) = (.tvShow, "Show (2015)", 1, 2, "Two", "Drama", "More.", 7)
+    rows = DetailsReload.rows(for: info, s)
+    check("reload: details of an MKV", Set(rows.filter(\.isMissing).map(\.label)) == ["Series", "Season", "Episode", "Long description", "TMDB ID"] || Set(rows.filter(\.isMissing).map(\.label)) == ["Series", "Season", "Episode", "Description", "TMDB ID"], "\(rows.map(\.label))")
+    check("reload: other values in an MKV", rows.filter { !$0.isMissing }.map(\.label).sorted() == ["Genre", "Title"])
+    try await DetailsReload.write(rows.filter(\.isMissing), to: mkv)
+    info = try await MediaInfo.read(mkv)
+    check("reload: only the chosen ones in an MKV", info.title == "Disc 3" && info.tags["MY_TAG"] == "x" && Metadata.known(info).settings.genre == "Old" && Metadata.known(info).settings.tmdbID == 7 && DetailsReload.rows(for: info, s).map(\.label).sorted() == ["Genre", "Title"], "\(info.tags)")
+    try await DetailsReload.write(DetailsReload.rows(for: info, film), to: mkv)
+    info = try await MediaInfo.read(mkv)
+    let last = Metadata.known(info).settings
+    check("reload: MKV becomes a movie", info.title == "Fog (2015)" && info.tags["TMDB"] == "movie/8" && info.tags["COLLECTION/TITLE"] == nil && MKVDetails.translated(info.tags, flag: 0)["media_type"] == "9", "\(info.tags) \(last)")
 }

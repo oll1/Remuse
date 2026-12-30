@@ -111,6 +111,16 @@ final class InfoModel {
         }
     }
 
+    /// Other details were written into the file
+    func reloaded(_ url: URL) {
+        if let file = files.first(where: { $0.url == url }) {
+            forget()
+            file.isReading = true
+            file.read()
+        }
+        library.repaired()
+    }
+
     /// The file was replaced by an undamaged one
     func repaired(_ url: URL) {
         if let file = files.first(where: { Original.isSameFile($0.url, url) || $0.url.path == url.path }) {

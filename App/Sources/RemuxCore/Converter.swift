@@ -175,6 +175,8 @@ public struct Converter: Sendable {
             try await DolbyVisionMP4.convert(target, from: source.url, in: work)
         }
         try TrackNames.write(to: target)
+        // ffmpeg only writes Apple's own tags
+        if settings.tmdbID != nil { try TrackNames.edit(target) { try Metadata.apply([.init(key: JobSettings.tmdbTag, value: settings.tmdb)], to: $0) } }
         if !addsChecksums { try? fm.removeItem(at: download) }
         try await verify(target)
         // Before copying, because reading everything back from a slow drive takes long

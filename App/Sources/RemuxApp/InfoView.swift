@@ -33,6 +33,7 @@ struct InfoView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .sheet(isPresented: Binding { model.repair.damaged != nil } set: { if !$0 { model.repair.close() } }) { RepairView(repair: model.repair) }
+        .sheet(isPresented: Binding { model.reload.url != nil } set: { if !$0 { model.reload.close() } }) { ReloadView(reload: model.reload) }
         .contentShape(Rectangle())
         .overlay {
             if isDropTarget { RoundedRectangle(cornerRadius: 8).strokeBorder(.tint, lineWidth: 3).padding(4).allowsHitTesting(false) }
@@ -96,9 +97,13 @@ struct InfoView: View {
             Button("Compare Every Frame (reads everything)") { info.compare() }.disabled(!info.canCompare || info.work != nil || info.isReading)
             Button("Measure Dolby Vision Layers (reads everything)") { info.measure() }.disabled(info.toMeasure.isEmpty || info.work != nil || info.isReading)
             Divider()
+            ForEach(info.files.filter { $0.report?.canReload == true }) { file in
+                Button(info.files.count > 1 ? "Reload Details of \(file.url.lastPathComponent)…" : "Reload Details…") { model.reload.open(file.url) }.disabled(!canReload(file))
+            }
+            Divider()
             Button("Copy Report as Text") { info.copyText() }.disabled(info.isReading)
         }
-        .help("Compare every frame of two files, measure the Dolby Vision layers, or copy the report")
+        .help("Compare every frame of two files, measure the Dolby Vision layers, get missing details from TMDB, or copy the report")
     }
 
     @ViewBuilder private var checksums: some View {
@@ -180,8 +185,10 @@ struct InfoView: View {
                             Text(section.title).font(.headline)
                         } left: {
                             if section.title == FileReport.dolbyTitle { measuring(info.files.first) }
+                            if section.title == FileReport.detailsTitle { reloading(info.files.first) }
                         } right: {
                             if section.title == FileReport.dolbyTitle, info.files.count > 1 { measuring(info.files[1]) }
+                            if section.title == FileReport.detailsTitle, info.files.count > 1 { reloading(info.files[1]) }
                         }
                         .padding(.bottom, 4)
                         ForEach(Array(section.lines.enumerated()), id: \.element.id) { n, line in
@@ -209,6 +216,16 @@ struct InfoView: View {
                     .buttonStyle(.link).font(.callout).disabled(info.work != nil || info.isReading)
                     .help("Shows the size of the layers. Reads the whole file, which can take minutes.")
             }
+        }
+    }
+
+    /// Not while something else reads or changes the file
+    private func canReload(_ file: InfoFile) -> Bool { info.work == nil && !info.isReading && !model.items.contains { $0.url == file.url && $0.isWorking } }
+    @ViewBuilder private func reloading(_ file: InfoFile?) -> some View {
+        if let file, file.report?.canReload == true {
+            Button("Reload Details…") { model.reload.open(file.url) }
+                .buttonStyle(.link).font(.callout).disabled(!canReload(file))
+                .help("Looks the file up on TMDB and shows what is missing or different, before anything is changed.")
         }
     }
 
@@ -247,15 +264,21 @@ struct InfoView: View {
                 if isMarked { Image(systemName: "notequal").font(.caption.bold()).foregroundStyle(.orange).accessibilityLabel("Different") }
             }
         } left: {
-            if let file = info.files.first, calculatesID(line, line.left, file) { calculateID(file) } else { value(line.left, line.leftNote) }
+            if let file = info.files.first, calculatesID(line, line.left, file) { calculateID(file) } else if let page = page(line, line.left) { page } else { value(line.left, line.leftNote) }
         } right: {
             if info.files.count > 1 {
-                if calculatesID(line, line.right, info.files[1]) { calculateID(info.files[1]) } else { value(line.right, line.rightNote) }
+                if calculatesID(line, line.right, info.files[1]) { calculateID(info.files[1]) } else if let page = page(line, line.right) { page } else { value(line.right, line.rightNote) }
             }
         }
         .environment(\.hasRightColumn, info.files.count > 1 || line.leftNote == nil)
         .padding(.vertical, 5)
         .background(isMarked ? Color.orange.opacity(0.1) : .clear)
+    }
+
+    /// The ID on TMDB opens its page
+    private func page(_ line: FileReport.Line, _ value: String?) -> Link<Text>? {
+        guard line.label == FileReport.tmdbLabel, let value, let url = JobSettings.tmdbPage(value) else { return nil }
+        return Link(value, destination: url)
     }
 
     private func calculatesID(_ line: FileReport.Line, _ value: String?, _ file: InfoFile?) -> Bool {

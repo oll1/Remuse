@@ -14,6 +14,7 @@ public enum Metadata {
                 "title": "Title", "media_type": "Type", "show": "Series", "season_number": "Season", "episode_sort": "Episode",
                 "episode_id": "Episode number", "description": "Description", "synopsis": "Long description", "date": "Date", "genre": "Genre",
                 "network": "Network", "hd_video": "HD/4K flag", ContentHash.tag: "Checksums", ContentHash.idTag: "Unique ID", ContentHash.sourceTag: "Source Unique ID",
+                JobSettings.tmdbTag: "TMDB ID",
             ][key] ?? key
         }
         public var text: String {
@@ -48,6 +49,7 @@ public enum Metadata {
         }
         s.description = tag("synopsis").isEmpty ? tag("description") : tag("synopsis")
         s.date = tag("date"); s.genre = tag("genre"); s.network = tag("network")
+        s.useTMDB(tag(JobSettings.tmdbTag))
         return s
     }
 
@@ -68,6 +70,7 @@ public enum Metadata {
 
     /// The stored settings, but with the year from the file name when only the year differs.
     /// A wrong year is easily corrected by renaming a file, while the tag inside stays wrong.
+    /// The ID on TMDB belongs to the wrong year as well.
     public static func corrected(_ stored: JobSettings, by info: MediaInfo) -> JobSettings {
         let named = JobSettings.suggested(for: info)
         var s = stored
@@ -77,9 +80,9 @@ public enum Metadata {
             return plain(a) == plain(b)
         }
         if s.kind == .movie {
-            if !named.year.isEmpty, !s.year.isEmpty, named.year != s.year, isSame(named.title, s.title) { s.year = named.year }
+            if !named.year.isEmpty, !s.year.isEmpty, named.year != s.year, isSame(named.title, s.title) { (s.year, s.tmdbID) = (named.year, nil) }
         } else if let a = named.series.wholeMatch(of: #/(.+?) *\(((?:19|20)\d{2})\)/#), let b = s.series.wholeMatch(of: #/(.+?) *\(((?:19|20)\d{2})\)/#),
-            a.2 != b.2, isSame(a.1, b.1) { s.series = "\(b.1) (\(a.2))" }
+            a.2 != b.2, isSame(a.1, b.1) { (s.series, s.tmdbID) = ("\(b.1) (\(a.2))", nil) }
         return s
     }
 
@@ -166,7 +169,7 @@ public enum Metadata {
         let unsupported = RemuxError("The structure of this MP4 is not supported.")
         var drop: [[UInt8]] = [], added = Data(), own: [String] = []
         for c in changes {
-            if ContentHash.tags.contains(c.key) {
+            if ContentHash.tags.contains(c.key) || c.key == JobSettings.tmdbTag {
                 // Not one of Apple's, so it is stored with its name
                 own.append(c.key)
                 if !c.value.isEmpty {
