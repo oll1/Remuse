@@ -55,8 +55,32 @@ enum TrackNames {
     static func placeholder(for names: [String], room: Int = 0) -> String { "comment=" + String(repeating: "-", count: names.reduce(64 + room) { $0 + 2 * $1.utf8.count + 32 }) }
 
     /// Puts the names into the room of the placeholder
-    static func write(to mp4: URL) throws {
-        try edit(mp4) { try Metadata.apply([.init(key: "comment", value: "")], to: added(to: $0) ?? $0) }
+    /// `programs`: what made each subtitle track, in the order of the file. Nil for those that were in the original as text.
+    static func write(to mp4: URL, programs: [String?] = []) throws {
+        try edit(mp4) { try Metadata.apply([.init(key: "comment", value: "")], to: marked(added(to: $0) ?? $0, programs)) }
+    }
+
+    /// Room for `programs`
+    static func room(_ programs: [String?]) -> Int { programs.reduce(0) { $0 + ($1.map { $0.utf8.count + 20 } ?? 0) } }
+
+    /// The program is stored in the track, in the field "©swr" of QuickTime. ffmpeg already writes the date to every track.
+    private static func marked(_ index: Data, _ programs: [String?]) throws -> Data {
+        guard programs.contains(where: { $0 != nil }) else { return index }
+        guard let moov = MP4Index.boxes(index, 0..<index.count).first, moov.type == "moov" else { throw unsupported }
+        func child(_ b: MP4Index.Box, _ type: String) -> MP4Index.Box? { MP4Index.boxes(index, b.body..<b.end).first { $0.type == type } }
+        var n = 0, content = Data()
+        for part in MP4Index.boxes(index, moov.body..<moov.end) {
+            let copy = Data(index[part.start..<part.end])
+            guard part.type == "trak", let h = child(part, "mdia").flatMap({ child($0, "hdlr") }), h.end - h.body >= 12, index[h.body + 8..<h.body + 12].elementsEqual("sbtl".utf8) else { content += copy; continue }
+            defer { n += 1 }
+            guard n < programs.count, let program = programs[n] else { content += copy; continue }
+            let text = Data(program.utf8), field = MP4Index.bytes(UInt32(text.count + 12)) + Data([0xA9] + "swr".utf8) + MP4Index.bytes(UInt16(text.count)) + MP4Index.bytes(UInt16(5 << 10 | 14 << 5 | 7)) + text
+            let user = child(part, "udta")
+            var boxes = MP4Index.boxes(index, part.body..<part.end).filter { $0.start != user?.start }.reduce(Data()) { $0 + index[$1.start..<$1.end] }
+            boxes += MP4Index.box("udta", (user.map { Data(index[$0.body..<$0.end]) } ?? Data()) + field)
+            content += MP4Index.box("trak", boxes)
+        }
+        return MP4Index.box("moov", content)
     }
 
     /// Replaces the index in its place. What it doesn't need is left as free room, which can be used the next time.

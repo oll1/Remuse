@@ -215,7 +215,7 @@ public struct FileReport: Sendable {
         let words = streams.filter { $0.codec_type == "subtitle" }
         let sizes = words.map { Int(statistic($0, "NUMBER_OF_BYTES") ?? "") ?? 0 }
         let subtitles = words.enumerated().map { i, s in
-            let title = s.tags?["title"] ?? s.tags?["name"] ?? "", codec = s.codec_name ?? ""
+            let title = s.tags?["title"] ?? s.tags?["name"] ?? "", codec = s.codec_name ?? "", made = s.tags?["encoder"] ?? "", program = made.hasPrefix("Remuse") ? made : ""
             let largest = words.indices.filter { words[$0].codec_name == s.codec_name && language(words[$0]) == language(s) }.map { sizes[$0] }.max() ?? 0
             // The same rule as for converting, see `MediaInfo`
             let isSigns = isOn(s, "forced") || ["sign", "song", "forced"].contains { title.localizedCaseInsensitiveContains($0) } || (sizes[i] > 0 && sizes[i] * 3 < largest)
@@ -225,6 +225,8 @@ public struct FileReport: Sendable {
                     ("Track", "\(i + 1)"), ("Name", title), ("Language", language(s)), ("Kind", isSigns ? "Signs & Songs" : "Full"),
                     ("Format", ["hdmv_pgs_subtitle": "Pictures (PGS)", "dvd_subtitle": "Pictures (DVD)", "subrip": "Text (SRT)", "mov_text": "Text (MP4)", "ass": "Text (ASS)"][codec] ?? codec),
                     ("Size", size(s).map(Self.size)), ("Default", isOn(s, "default") ? "Yes" : "No"), ("Forced", isOn(s, "forced") ? "Yes" : "No"),
+                    // Only when it was made from pictures. Otherwise the date is that of the file.
+                    ("Created at", program.isEmpty ? nil : s.tags?["creation_time"].map(Self.localTime)), ("Created by", program),
                 ]))
         }
         let chapters = (probe.chapters ?? []).enumerated().map { i, c in

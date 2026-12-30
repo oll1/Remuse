@@ -949,7 +949,7 @@ print("File info")
         #"{"codec_type":"subtitle","codec_name":"mov_text","disposition":{"forced":1},"tags":{"language":"eng"}}"#,
     ], #""format_name":"mov,mp4,m4a","tags":{"title":"Two","media_type":"10","description":"D","synopsis":"D"}"#)
     let one = FileReport.sections(disc, nil)
-    check("one file has no differences", !one.flatMap(\.lines).contains(where: \.isDifferent) && one.map(\.title) == ["Quality", "General", "Video", "Dolby Vision", "Audio 1", "Audio 2", "Subtitles 1", "Subtitles 2", "Chapters"], "\(one.map(\.title))")
+    check("one file has no differences", !one.flatMap(\.lines).contains(where: \.isDifferent) && one.map(\.title) == ["Quality", "General", "Details", "Video", "Dolby Vision", "Audio 1", "Audio 2", "Subtitles 1", "Subtitles 2", "Chapters"], "\(one.map(\.title))")
     check("video", value(one, "Video", "Format") == "HEVC (H.265), Main 10, level 5.1" && value(one, "Video", "Bit rate") == "100.0 Mbit/s" && value(one, "Video", "Size") == "1.25 GB" && value(one, "Video", "Frame rate") == "23.976 per second", "\(one[1])")
     check("brightness", value(one, "Video", "Mastered on") == "0.0001 to 1,000 nits" && value(one, "Video", "Brightest pixel (MaxCLL)") == "927 nits", "\(one[1])")
     check("audio", value(one, "Audio 1", "Format") == "Dolby TrueHD with Atmos" && value(one, "Audio 1", "Channels") == "7.1" && value(one, "Audio 1", "Size") == "50.0 MB")
@@ -1358,6 +1358,16 @@ print("Track names")
     check("placeholder is gone", tags["comment"] == nil && tags["synopsis"] == s.description.trimmingCharacters(in: .whitespaces) && made.quality.isIdentical, "\(tags)")
     let isComplete = await !Metadata.needsTrackNames(made.file)
     check("nothing to add", isComplete)
+
+    // Which subtitles were made from pictures
+    check("only recognized subtitles are marked", Converter.programs(info.subtitles).allSatisfy { $0 == nil } && Converter.programs([.init(id: 0, codec: "hdmv_pgs_subtitle", language: "eng", title: "", isSigns: false, bytes: 0)]) == ["Remuse, text recognition"])
+    let marked = base.appendingPathComponent("marked.mp4")
+    try FileManager.default.copyItem(at: made.file, to: marked)
+    try TrackNames.write(to: marked, programs: [nil, "Remuse 2026.12, text recognition"])
+    let report = try await FileReport.read(marked), names = try await apple(marked, .legible), left = try await titles(marked, "a") + titles(marked, "s")
+    let same = try await ContentHash.stored(in: marked)?.check(marked).allSatisfy(\.isSame)
+    check("program in the second subtitle track", report.subtitles.map { t in t.rows.first { $0.label == "Created by" }?.value } == [nil, "Remuse 2026.12, text recognition"] && report.subtitles.map { t in t.rows.contains { $0.label == "Created at" } } == [false, true])
+    check("the rest stays as it was", left == others && names == subtitles && same == true, "\(left) \(names)")
 
     // As made by older versions
     let old = file("old names.mp4")

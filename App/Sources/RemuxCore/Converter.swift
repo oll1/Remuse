@@ -174,7 +174,7 @@ public struct Converter: Sendable {
             report(.init(step: "Converting Dolby Vision"))
             try await DolbyVisionMP4.convert(target, from: source.url, in: work)
         }
-        try TrackNames.write(to: target)
+        try TrackNames.write(to: target, programs: Self.programs(subtitles.map(\.track)))
         // ffmpeg only writes Apple's own tags
         if settings.tmdbID != nil { try TrackNames.edit(target) { try Metadata.apply([.init(key: JobSettings.tmdbTag, value: settings.tmdb)], to: $0) } }
         if !addsChecksums { try? fm.removeItem(at: download) }
@@ -277,10 +277,14 @@ public struct Converter: Sendable {
 
     // MARK: ffmpeg arguments
 
+    /// With the version, which only the app has
+    private static var program: String { "Remuse" + ((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String).map { " \($0)" } ?? "") }
+    /// Subtitles that were pictures are made by Remuse. Text only gets another format.
+    static func programs(_ tracks: [SubtitleTrack]) -> [String?] { tracks.map { $0.isImage ? "\(program), text recognition" : nil } }
+
     /// When the MP4 was made and with what, such as "Remuse 2026.12.dc823ca, ffmpeg 9.1"
     static func created(_ date: Date = .now) async -> [String] {
-        let app = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
-        var by = "Remuse" + (app.map { " \($0)" } ?? "")
+        var by = program
         if case .found(let version) = await ToolStatus.ffmpeg().state { by += ", ffmpeg \(version)" }
         return ["creation_time=\(date.formatted(.iso8601))", "encoding_tool=\(by)"]
     }
@@ -317,7 +321,7 @@ public struct Converter: Sendable {
         a += ["-map_chapters", "0", "-movie_timescale", "48000", "-movflags", "+faststart", "-map_metadata:g", "-1"]
         for tag in settings.tags + ["hd_video=\(info.resolutionFlag)"] + created { a += ["-metadata", tag] }
         let names = audio.map { $0.isCopied ? $0.track.copiedName : $0.track.convertedName(settings.audioFormat) } + subtitles.map(\.track.name)
-        return a + ["-metadata", TrackNames.placeholder(for: names, room: ContentHash.room(audio: audio.count)), "-f", "mp4", "-y", output.path]
+        return a + ["-metadata", TrackNames.placeholder(for: names, room: ContentHash.room(audio: audio.count) + TrackNames.room(programs(subtitles.map(\.track)))), "-f", "mp4", "-y", output.path]
     }
 
     // MARK: Steps
