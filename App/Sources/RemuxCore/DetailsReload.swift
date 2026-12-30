@@ -9,6 +9,36 @@ public enum DetailsReload {
         public var isMissing: Bool { old.isEmpty }
     }
 
+    /// A file in a list of several
+    public struct Item: Sendable, Identifiable {
+        public let url: URL, rows: [Row]
+        /// On TMDB, only for files without a cover
+        public let poster: String
+        /// Something that could not be found or should be checked
+        public let note: String?
+        /// Nothing is ticked at first
+        public let isUnsure: Bool
+        public private(set) var ticked: Set<String> = []
+        public var id: URL { url }
+
+        public init(url: URL, rows: [Row], poster: String = "", note: String? = nil, isUnsure: Bool = false) {
+            (self.url, self.rows, self.poster, self.note, self.isUnsure) = (url, rows, poster, note, isUnsure)
+            tick(.missing)
+        }
+        public var missing: [Row] { rows.filter(\.isMissing) }
+        public var different: [Row] { rows.filter { !$0.isMissing } }
+        public var chosen: [Row] { rows.filter { ticked.contains($0.id) } }
+        /// There is something to show
+        public var isUseful: Bool { !rows.isEmpty || !poster.isEmpty || note != nil }
+
+        public enum Choice { case none, missing, all }
+        /// For all files at once. Those that need a closer look have to be ticked one by one.
+        public mutating func tick(_ choice: Choice) {
+            ticked = isUnsure || choice == .none ? [] : Set((choice == .all ? rows : missing).map(\.id))
+        }
+        public mutating func tick(_ rows: [Row], _ on: Bool) { if on { ticked.formUnion(rows.map(\.id)) } else { ticked.subtract(rows.map(\.id)) } }
+    }
+
     public static func isSupported(_ url: URL) -> Bool { Metadata.isSupported(url) || MKVTags.isSupported(url) }
 
     /// What is missing or different in the file. What `settings` doesn't know is left out, so nothing gets lost.

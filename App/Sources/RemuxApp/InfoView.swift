@@ -51,6 +51,8 @@ struct InfoView: View {
                 }
                 if info.library.isOpen, info.files.isEmpty {
                     LibraryActions(library: info.library, hasMKVTools: model.tools.mkvToolNix?.works == true)
+                    Button("Overview", systemImage: "chart.bar.xaxis") { info.library.showsOverview = true }
+                        .help("Overview: resolution, HDR and sound of all files, the space each series needs, and the lowest scores").disabled(info.library.rows.isEmpty || info.library.step != nil)
                     Button("Copy List", systemImage: "doc.on.doc") { info.library.copyText() }.help("Copy the list as text, which can be pasted into a table").disabled(info.library.rows.isEmpty)
                     Button("Check Again", systemImage: "arrow.clockwise") { info.library.read() }.help("Look for new and changed files").disabled(info.library.step != nil)
                 }

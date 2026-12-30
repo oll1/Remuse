@@ -119,8 +119,12 @@ Numbers only say so much, so look for yourself. "Picture" shows the same moment 
 
 ### Check a whole library
 
+In Finder, right-click videos or a folder and choose "Show Info in Remuse" or "Convert with Remuse".
+
 Drop in a folder to get all videos in one list, with score, sound and problems. Remuse finds missing episodes and copies, and can:
 
+- show what you have: how much is 4K or Dolby Vision, the space each series needs, and the lowest scores
+- get missing details from TMDB for a whole season, with one list to confirm
 - rename MP4s to fit their details, with a preview and undo
 - add everything without an MP4 to the queue
 - copy titles, descriptions and covers from the MP4s to their MKVs, and add checksums

@@ -22,6 +22,8 @@ struct LibraryView: View {
         }
         .sheet(isPresented: $library.isRenaming) { RenameView(library: library) }
         .sheet(isPresented: $library.isCopying) { CopyDetailsView(library: library) }
+        .sheet(isPresented: $library.isReloading) { ReloadListView(library: library) }
+        .sheet(isPresented: $library.showsOverview) { OverviewView(library: library) { model.info.show([$0]) } }
     }
 
     private var header: some View {
@@ -45,7 +47,10 @@ struct LibraryView: View {
                         ProgressView(value: Double(library.done), total: Double(max(1, library.total))).frame(width: 160)
                         Text("\(library.done) of \(library.total) files read").monospacedDigit()
                     case .asking: ProgressView().controlSize(.small); Text("Asking TMDB for the episodes…")
-                    case .checking, .copying:
+                    case .looking:
+                        ProgressView(value: Double(library.done), total: Double(max(1, library.total))).frame(width: 160)
+                        Text("\(library.done) of \(library.total) files compared with TMDB").monospacedDigit()
+                    case .checking, .copying, .writing:
                         ProgressView(value: library.progress.fraction).frame(width: 160)
                         Text(library.progress.step + (library.progress.secondsLeft.map { " · \(formatDuration($0)) left" } ?? "")).monospacedDigit().fixedSize()
                         Text(library.progress.detail).lineLimit(1).truncationMode(.middle)
@@ -93,6 +98,8 @@ struct LibraryView: View {
                 }
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(files.map(\.url)) }
                 if files.count == 1, files[0].damage != nil { Button("Repair…") { model.repair.open(files[0].url) }.disabled(library.step != nil) }
+                let count = library.reloadable(ids).count
+                Button(count > 1 ? "Reload Details of \(count) Files…" : "Reload Details…") { library.findDetails(ids) }.disabled(library.step != nil || count == 0)
                 Divider()
                 Button("Quick Check for Damage") { library.checkDamage(full: false, only: ids) }.disabled(library.step != nil)
                 Button("Full Check for Damage") { library.checkDamage(full: true, only: ids) }.disabled(library.step != nil)
@@ -156,9 +163,12 @@ struct LibraryActions: View {
 
     var body: some View {
         let episodes = library.withoutMP4(episodes: true).count, movies = library.withoutMP4(episodes: false).count
+        // The selected files, or all of them
+        let chosen = library.selection.count > 1 ? library.selection : nil, reloads = library.reloadable(chosen).count
         Menu("Actions", systemImage: "ellipsis.circle") {
             Button("Rename \(library.renamings.count) File\(library.renamings.count == 1 ? "" : "s") to Fit Their Details…") { library.isRenaming = true }.disabled(library.renamings.isEmpty)
             if !library.renamed.isEmpty { Button("Undo the Last Renaming") { library.undoRenaming() } }
+            Button("Reload Details of \(reloads) \(chosen == nil ? "" : "Selected ")File\(reloads == 1 ? "" : "s")…") { library.findDetails(chosen) }.disabled(reloads == 0)
             Divider()
             Button("Add \(episodes) Episode\(episodes == 1 ? "" : "s") without an MP4 to the Queue") { library.convert(episodes: true) }.disabled(episodes == 0)
             Button("Add \(movies) Movie\(movies == 1 ? "" : "s") without an MP4 to the Queue") { library.convert(episodes: false) }.disabled(movies == 0)

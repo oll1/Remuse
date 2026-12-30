@@ -55,26 +55,13 @@ final class ReloadModel {
         task = Task {
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
-            var s = settings, found = TMDB.Details(), id = s.tmdbID, problem: String?
-            // Only what TMDB says
-            (s.description, s.date, s.genre, s.network, s.tmdbID) = ("", "", "", "", nil)
-            do {
-                if let key = Preferences.tmdbKey, s.problem == nil {
-                    if id == nil { id = try await queue.match(s.kind == .tvShow ? s.series : s.year.isEmpty ? s.title : "\(s.title) (\(s.year))", s.kind, key: key)?.id }
-                    if let id {
-                        found = try await queue.details(id, s, key: key)
-                        s.tmdbID = id
-                    } else { problem = "Not found on TMDB. Choose it with the search next to the title." }
-                } else { problem = s.problem.map { "\($0)." } ?? "TMDB needs a free API key, which can be entered in Settings. Without it, only what the file itself shows can be added." }
-            } catch { problem = error.localizedDescription }
+            let found = await queue.reload(info, settings)
             guard !Task.isCancelled else { return }
-            if !found.episodeTitle.isEmpty { s.episodeTitle = found.episodeTitle }
-            (s.description, s.date, s.genre, s.network) = (found.description, found.date, found.genre, found.network)
-            settings.tmdbID = s.tmdbID
-            rows = DetailsReload.rows(for: info, s)
+            settings.tmdbID = found.tmdbID
+            rows = found.rows
             ticked = Set(rows.filter(\.isMissing).map(\.id))
-            if !info.hasCover { (poster, addsCover) = (found.poster, !found.poster.isEmpty && Preferences.addsPoster) }
-            (state, message) = (.ready, problem)
+            (poster, addsCover) = (found.poster, !found.poster.isEmpty && Preferences.addsPoster)
+            (state, message) = (.ready, found.problem)
         }
     }
 

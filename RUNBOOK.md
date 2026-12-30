@@ -2,7 +2,7 @@
 
 How to use, check and repair Remuse, and why it works the way it does. The [README](README.md) has a short overview of the features.
 
-- **Use:** [Rip a disc](#rip-a-disc) · [Convert a series](#convert-a-series) · [Wrong episode number](#a-file-seems-to-have-the-wrong-episode-number) · [Update existing MP4s](#update-existing-mp4s) · [Look into a file or compare two](#look-into-a-file-or-compare-two) · [Check a folder or library](#check-a-folder-or-a-whole-library)
+- **Use:** [Rip a disc](#rip-a-disc) · [Convert a series](#convert-a-series) · [Wrong episode number](#a-file-seems-to-have-the-wrong-episode-number) · [Update existing MP4s](#update-existing-mp4s) · [Look into a file or compare two](#look-into-a-file-or-compare-two) · [Check a folder or library](#check-a-folder-or-a-whole-library) · [Finder and Shortcuts](#use-remuse-from-finder-and-shortcuts)
 - **Maintain:** [Update or rebuild the app](#update-or-rebuild-the-app) · [Set up on a new Mac](#set-up-on-a-new-mac) · [Troubleshooting](#troubleshooting)
 - **Background:** [Decisions](#decisions) · [Open points](#open-points) · [Ideas for later](#ideas-for-later)
 
@@ -125,9 +125,12 @@ Adds missing details and repairs two faults of MP4s made before December 25, 202
 - With a TMDB key, all episodes that were already broadcast count. Without one, or when the series is not clearly found, only gaps up to the highest number are missing.
 - An MKV and its MP4 also count as copies.
 
+**Overview** (the chart button at the top) shows how many files are 4K, HDR or Dolby Vision and which sound they have, how much space each series needs in total and per hour, and the ten lowest scores. Click one of these to open it. Tests and files that can't be read are not counted.
+
 The "…" menu at the top works on the whole list:
 
 - **Rename Files to Fit Their Details** shows all old and new names first. Only MP4s are renamed, because their details are inside. Files with the same name next to them, such as subtitles, are renamed too. No file is ever replaced, and "Undo the Last Renaming" works until the list is closed. Files stay in their folder, also when the season changed.
+- **Reload Details of … Files** compares all files, or the selected ones, with TMDB and shows one list of what is missing or different. This adds, for example, the TMDB ID and the HD/4K flag to a whole season of older files. Missing details are ticked. Different ones, such as another title, only replace what is in the file when you tick them. Files that may have the wrong episode number, or contain several episodes, are marked and not ticked. Movies without a year are not looked up. Nothing is written until you press **Write to … Files**, and picture and sound are not changed. It can also be found with a right-click on the files. MKVs are only included when MKVToolNix is installed.
 - **Copy Details to … MKVs** shows a list of all MKVs whose MP4 has other or more details, or that have no checksums yet, and what will be added. Pairs with different lengths, or an MP4 that was made from another MKV, are marked and not selected. Covers are only listed when the MKV has none. Two switches below the list are on at first. One stores in the MP4s which MKV they belong to. The other adds checksums to MKVs that have none, and shows how much has to be read for that. Turn it off if you only want the details, which take seconds. Needs MKVToolNix.
 - **Add … without an MP4 to the Queue** adds MKVs that have no MP4 in this list. Of several copies, only the best one is added. If your MP4s are in another folder, choose both folders together. Nothing starts by itself.
 - **Quick Check for Damage** reads 16 MB from 64 places of each file. It finds files that were cut off or damaged in larger areas, but not a single wrong bit.
@@ -148,6 +151,19 @@ MKVs that were converted before get them with "Copy Details to … MKVs" (see ab
 - **Converting:** details in the MKV are used, TMDB only fills in what is missing. The cover in the MKV is used when "Add the poster" is on. If the file name has another episode number than the details, the name counts and the details are looked up again.
 
 For all other files, the first check only remembers them. From then on, a file with other content but the same size and date is reported as damaged. Then repair it as described below. What the check remembers is only on this Mac, in `~/Library/Application Support/Remuse/Checksums.json`. If your NAS uses Btrfs or ZFS, its own "scrub" does the same without the network.
+
+## Use Remuse from Finder and Shortcuts
+
+**Finder:** right-click one or more videos or a folder and choose **Convert with Remuse** or **Show Info in Remuse**, usually under Services. Converting only adds the files to the queue, so check them there and press Start. One or two files open in the Info view, more of them or a folder as a list. If the entries are missing, open Remuse once, then look in System Settings > Keyboard > Keyboard Shortcuts > Services > Files and Folders. A keyboard shortcut can be set there as well.
+
+**Shortcuts:** there are no Remuse actions, but links that the action "Open URLs" can open:
+
+| Link | What happens |
+|---|---|
+| `remuse://convert?file=/Volumes/Movies/Film.mkv` | Adds the file to the queue |
+| `remuse://info?file=/Volumes/Movies/Film.mkv` | Opens it in the Info view |
+
+Repeat `&file=…` for more files. Folders work too. Spaces and special characters in the path have to be encoded, which the action "URL Encode" does. A link never starts a conversion or changes a file.
 
 ## Repair a damaged file
 
@@ -349,6 +365,7 @@ Check what is listed before deleting it.
 | Details in MKVs use the standard names of Matroska | Series: `TITLE` at level 70 (collection). Season: `PART_NUMBER` at level 60. Episode: `PART_NUMBER`, `DATE_RELEASED`, `GENRE` and `SUMMARY` at level 50. The title is the one of the file, the cover is the attachment `cover.jpg` or `cover.png`. There is no common name for the network, so it is `NETWORK` at level 70. Type, episode ID, HD/4K flag and short description are not stored, because they follow from the rest. Which players show them was not tested |
 | Adding details replaces the title, details and cover of an MKV, nothing else | All other tags, the checksums and other attachments stay. Tracks, length, tags and cover are read back afterwards. Details for rips are on at first, because a new rip has none to lose. MKVs that already exist only change with the button |
 | "Reload Details" never replaces or removes anything unasked | The file can contain corrections. Different values are listed next to those of TMDB, but not ticked |
+| Finder entries and links instead of real Shortcuts actions | Actions need a tool that only comes with the full Xcode, and Remuse is built with the command line tools. The links do the same with one more step |
 | "Earlier Version" only shows the old information and can't bring it back | An update writes the new information at the end of the MP4 and only marks the old one as unused, so it can still be read. It isn't a backup: later updates reuse the space |
 | "Remove Earlier Version" erases, but doesn't shrink the file | The old information is usually in front of the picture and sound, so the whole file would have to be rewritten to save about 0.1%. The next update uses the space if it fits |
 | Details in an MKV count more than TMDB | They can contain corrections. Episodes are still looked up, because their length shows whether the number is right |

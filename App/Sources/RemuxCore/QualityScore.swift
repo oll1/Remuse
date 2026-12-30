@@ -45,9 +45,9 @@ extension FileReport {
     }
     private var bestAudio: Track? { mainAudio.max { Self.points($0) < Self.points($1) } }
 
+    private static func isLossless(_ track: Track) -> Bool { ["truehd", "mlp", "flac", "alac"].contains(track.codec) || track.codec.hasPrefix("pcm_") || track.profile.contains("HD MA") }
     static func points(_ track: Track) -> Double {
-        let isLossless = ["truehd", "mlp", "flac", "alac"].contains(track.codec) || track.codec.hasPrefix("pcm_") || track.profile.contains("HD MA")
-        let format: Double = isLossless ? 15 : ["eac3": 10, "dts": 10, "ac3": 8, "aac": 7, "opus": 7][track.codec] ?? 5
+        let format: Double = isLossless(track) ? 15 : ["eac3": 10, "dts": 10, "ac3": 8, "aac": 7, "opus": 7][track.codec] ?? 5
         let channels: Double = [1: 2, 2: 4, 6: 8, 7: 9][track.channels] ?? (track.channels > 7 ? 10 : 5)
         return format + channels + (track.profile.contains("Atmos") || track.profile.contains("DTS:X") ? 5 : 0)
     }
@@ -115,6 +115,13 @@ extension FileReport {
 
     // MARK: One line in a list
 
+    var resolutionText: String { score(false).picture[0].text }
+    var rangeText: String { dolby?.hasData == true ? "Dolby Vision" : picture.hdr }
+    /// Of the best track
+    var soundKind: String {
+        guard let best = bestAudio else { return "None" }
+        return best.profile.contains("Atmos") ? "Dolby Atmos" : best.profile.contains("DTS:X") ? "DTS:X" : Self.isLossless(best) ? "Lossless" : "Compressed"
+    }
     public var pictureText: String {
         let size = score(false).picture[0].text
         guard let dolby, dolby.hasData else { return "\(size) \(picture.hdr)" }

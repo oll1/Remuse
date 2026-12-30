@@ -92,6 +92,14 @@ public enum Library {
         public internal(set) var needsMP4 = false
         /// Another episode fits the length better
         var hasWrongLength = false
+        /// Why the details of TMDB may be the wrong ones
+        public var reloadWarning: String? {
+            guard let file else { return nil }
+            if hasWrongLength { return "The length fits another episode better, so check the number first." }
+            return file.settings.kind == .tvShow && file.lastEpisode > file.settings.episode ? "This file has several episodes, but TMDB describes each one on its own." : nil
+        }
+        /// The details can be looked up again
+        public var canReload: Bool { file.map { $0.report?.canReload == true && !$0.isTest } ?? false }
         public var isEpisode: Bool { file?.settings.kind == .tvShow }
 
         /// Another name that fits the details of an MP4
@@ -138,7 +146,7 @@ public enum Library {
     }
 
     /// The year only counts when there are several, because it is often left out
-    private static func keys(_ files: [File]) -> [String] {
+    static func keys(_ files: [File]) -> [String] {
         let parts = files.map { file -> (name: String, year: String) in
             let s = file.settings, isShow = s.kind == .tvShow
             let series = withoutYear(s.series), name = TMDB.simplified(isShow ? series.name : s.title)

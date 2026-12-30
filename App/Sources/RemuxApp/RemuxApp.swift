@@ -49,6 +49,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         touchBar = bar
         NSApp.touchBar = bar.makeTouchBar()
         dockIcon = DockIcon(model: model)
+        // "Convert with Remuse" and "Show Info in Remuse" in Finder
+        NSApp.servicesProvider = self
     }
 
     /// Something may have been installed in the meantime
@@ -59,8 +61,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
+        for case let link? in urls.map(AppLink.init) {
+            switch link {
+            case .convert(let files): convert(files)
+            case .info(let files): model.showInfo(files)
+            }
+        }
+        let files = urls.filter(\.isFileURL)
+        if !files.isEmpty { convert(files) }
+    }
+    private func convert(_ files: [URL]) {
         model.tab = .convert
-        model.add(urls)
+        model.add(files)
+    }
+
+    // The names are in Info.plist
+    @objc func convertFiles(_ board: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) { take(board, error, convert) }
+    @objc func showInfo(_ board: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) { take(board, error, model.showInfo) }
+    private func take(_ board: NSPasteboard, _ error: AutoreleasingUnsafeMutablePointer<NSString>, _ action: ([URL]) -> Void) {
+        let files = (board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []).map(\.standardizedFileURL)
+        guard !files.isEmpty else { error.pointee = "Remuse got no files."; return }
+        action(files)
+        NSApp.activate(ignoringOtherApps: true)
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 

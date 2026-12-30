@@ -25,7 +25,7 @@ final class LibraryModel {
     /// Files that were read, and all files
     private(set) var done = 0
     private(set) var total = 0
-    enum Step { case searching, reading, asking, checking, renaming, copying }
+    enum Step { case searching, reading, asking, checking, renaming, copying, looking, writing }
     /// Nil when nothing is going on
     private(set) var step: Step?
     private(set) var note: String?
@@ -41,6 +41,10 @@ final class LibraryModel {
     /// MKVs that can get the details of their MP4
     private(set) var copies: [DetailsCopy] = []
     var isCopying = false
+    /// Details that are missing or different on TMDB
+    private(set) var reloads: [DetailsReload.Item] = []
+    var isReloading = false
+    var showsOverview = false
     /// While looking for damage or copying details
     private(set) var progress = ConversionProgress(step: "")
 
@@ -67,6 +71,7 @@ final class LibraryModel {
         (filter, done, total) = (.all, 0, 0)
         (renamings, renamed, isRenaming, episodes) = ([], [], false, [:])
         (copies, isCopying) = ([], false)
+        (reloads, isReloading, showsOverview) = ([], false, false)
     }
 
     func stop() { task?.cancel() }
@@ -74,7 +79,7 @@ final class LibraryModel {
     /// Files that did not change are not read again
     func read(note: String? = nil) {
         task?.cancel()
-        (renamings, copies) = ([], [])
+        (renamings, copies, reloads) = ([], [], [])
         let folders = folders, known = Dictionary(files.map { ($0.url, $0) }) { a, _ in a }
         (step, self.note, done, total) = (.searching, note, 0, 0)
         task = Task {
@@ -227,6 +232,83 @@ final class LibraryModel {
             guard self.folders == folders, step == .copying else { return }
             step = nil
             read(note: (["\(isStopped ? "Stopped. " : "")\(done) MKV\(done == 1 ? "" : "s") updated."] + errors.prefix(10) + (errors.count > 10 ? ["\(errors.count - 10) more problems"] : [])).joined(separator: "\n"))
+        }
+    }
+
+    /// All that can be looked up, or only some of them
+    func reloadable(_ ids: Set<Library.Row.ID>? = nil) -> [Library.Row] {
+        let hasTool = queue?.tools.mkvToolNix?.works == true
+        return rows.filter { row in row.canReload && (ids?.contains(row.id) ?? true) && (hasTool || row.file.map { Metadata.isSupported($0.url) } == true) }
+    }
+    /// Compares the files with TMDB. Nothing is written until the list is confirmed.
+    func findDetails(_ ids: Set<Library.Row.ID>? = nil) {
+        let chosen = reloadable(ids)
+        guard step == nil, let queue, !chosen.isEmpty else { return }
+        guard Preferences.tmdbKey != nil else { note = "Reloading details needs a free TMDB key, which can be entered in Settings."; return }
+        let folders = folders
+        (step, note, done, total, reloads) = (.looking, nil, 0, chosen.count, [])
+        task = Task {
+            (toLookUp, foundItems) = (Array(chosen.enumerated()), [:])
+            async let a: Void = lookUp(queue), b: Void = lookUp(queue), c: Void = lookUp(queue)
+            _ = await (a, b, c)
+            guard self.folders == folders, step == .looking else { return }
+            step = nil
+            if Task.isCancelled { note = "Stopped. Nothing was changed."; return }
+            reloads = foundItems.sorted { $0.key < $1.key }.map(\.value).filter(\.isUseful)
+            if reloads.isEmpty { note = "Nothing is missing or different in \(chosen.count == 1 ? "this file" : "these \(chosen.count) files")." } else { isReloading = true }
+        }
+    }
+    @ObservationIgnored private var toLookUp: [(offset: Int, element: Library.Row)] = []
+    @ObservationIgnored private var foundItems: [Int: DetailsReload.Item] = [:]
+    private func lookUp(_ queue: QueueModel) async {
+        while !Task.isCancelled, !toLookUp.isEmpty {
+            let (n, row) = toLookUp.removeFirst(), item = await item(row, queue)
+            guard !Task.isCancelled else { return }
+            foundItems[n] = item
+            done += 1
+        }
+    }
+    private func item(_ row: Library.Row, _ queue: QueueModel) async -> DetailsReload.Item? {
+        guard let url = row.file?.url else { return nil }
+        do {
+            let info = try await MediaInfo.read(url), settings = Metadata.known(info).settings
+            // A private video could have the same name as a movie
+            if settings.kind == .movie, settings.year.isEmpty, settings.tmdbID == nil { return .init(url: url, rows: [], note: "Not looked up, because the year is missing.") }
+            let found = await queue.reload(info, settings)
+            // Only what TMDB found, because the rest is a guess from the name of the file
+            guard found.problem == nil else { return .init(url: url, rows: [], note: found.tmdbID == nil ? "Not clearly found on TMDB. “Show Info” and “Reload Details…” let you choose it." : found.problem) }
+            let isUnsure = row.reloadWarning != nil && !(found.rows.isEmpty && found.poster.isEmpty)
+            return .init(url: url, rows: found.rows, poster: found.poster, note: isUnsure ? row.reloadWarning : nil, isUnsure: isUnsure)
+        } catch { return .init(url: url, rows: [], note: error.localizedDescription) }
+    }
+
+    /// Writes the chosen details, one file after the other
+    func writeDetails(_ items: [DetailsReload.Item], covers: Bool) {
+        guard step == nil, let queue else { return }
+        func poster(_ item: DetailsReload.Item) -> String { covers && !item.isUnsure ? item.poster : "" }
+        let chosen = items.filter { !$0.chosen.isEmpty || !poster($0).isEmpty }, folders = folders
+        guard !chosen.isEmpty else { return }
+        (step, note, progress) = (.writing, nil, .init(step: "Starting"))
+        task = Task {
+            let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Writing details")
+            defer { ProcessInfo.processInfo.endActivity(activity) }
+            var done = 0, errors: [String] = []
+            let start = Date.now
+            for (n, item) in chosen.enumerated() where !Task.isCancelled {
+                let name = item.url.lastPathComponent
+                progress = .timed("\(n + 1) of \(chosen.count)", name, Double(n) / Double(chosen.count), since: start)
+                if queue.items.contains(where: { $0.isWorking && [$0.url, $0.replaces].contains(item.url) }) { errors.append("\(name): the queue is working on it."); continue }
+                do {
+                    let path = poster(item), picture = path.isEmpty ? nil : try await queue.poster(path)
+                    // Not stopped in the middle of a file
+                    try await Task { try await DetailsReload.write(item.chosen, poster: picture, to: item.url) }.value
+                    done += 1
+                } catch { if !Task.isCancelled { errors.append("\(name): \(error.localizedDescription)") } }
+            }
+            let isStopped = Task.isCancelled
+            guard self.folders == folders, step == .writing else { return }
+            step = nil
+            read(note: (["\(isStopped ? "Stopped. " : "")\(done) file\(done == 1 ? "" : "s") updated."] + errors.prefix(10) + (errors.count > 10 ? ["\(errors.count - 10) more problems"] : [])).joined(separator: "\n"))
         }
     }
 
