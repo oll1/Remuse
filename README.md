@@ -119,8 +119,6 @@ Numbers only say so much, so look for yourself. "Picture" shows the same moment 
 
 ### Check a whole library
 
-In Finder, right-click videos or a folder and choose "Show Info in Remuse" or "Convert with Remuse".
-
 Drop in a folder to get all videos in one list, with score, sound and problems. Remuse finds missing episodes and copies, and can:
 
 - show what you have: how much is 4K or Dolby Vision, the space each series needs, and the lowest scores
@@ -129,6 +127,20 @@ Drop in a folder to get all videos in one list, with score, sound and problems. 
 - add everything without an MP4 to the queue
 - copy titles, descriptions and covers from the MP4s to their MKVs, and add checksums
 - check files for damage, and [help repair them](#repair-what-is-damaged)
+
+You can also start from Finder: right-click videos or a folder and choose "Show Info in Remuse" or "Convert with Remuse".
+
+<p align="center">
+  <img src="docs/overview.png" width="640" alt="The Overview window: 59 files with 919 GB, bars for resolution, HDR and sound, the space each series needs in total and per hour, and a list of the lowest scores">
+  <br>
+  <em>The overview shows what you have, what needs the most space, and where a better version would help most (example data).</em>
+</p>
+
+<p align="center">
+  <img src="docs/reload-details.png" width="640" alt="The Reload Details window: five episodes with their missing details ticked. Another title and another genre are shown next to the old ones and not ticked. One episode has a warning that its number may be wrong">
+  <br>
+  <em>Missing details for a whole season. What is different is only replaced when you tick it, and episodes that may have the wrong number are marked (example data).</em>
+</p>
 
 <p align="center">
   <img src="docs/copy-details.png" width="640" alt="The window Copy Details to MKVs: a list of five episodes shows which details each MKV gets from its MP4. The last one is not selected, because the lengths of both files are different">
