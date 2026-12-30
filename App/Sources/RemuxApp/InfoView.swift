@@ -212,7 +212,7 @@ struct InfoView: View {
             if info.work == .measuring, let progress = file.progress {
                 Text("Measuring… \(Int(progress * 100)) %").font(.callout).foregroundStyle(.secondary).monospacedDigit()
             } else {
-                Button("Measure Layers") { info.measure(only: file) }
+                Button { info.measure(only: file) } label: { ActionLabel("Measure Layers", "ruler") }
                     .buttonStyle(.link).font(.callout).disabled(info.work != nil || info.isReading)
                     .help("Shows the size of the layers. Reads the whole file, which can take minutes.")
             }
@@ -223,7 +223,7 @@ struct InfoView: View {
     private func canReload(_ file: InfoFile) -> Bool { info.work == nil && !info.isReading && !model.items.contains { $0.url == file.url && $0.isWorking } }
     @ViewBuilder private func reloading(_ file: InfoFile?) -> some View {
         if let file, file.report?.canReload == true {
-            Button("Reload Details…") { model.reload.open(file.url) }
+            Button { model.reload.open(file.url) } label: { ActionLabel("Reload Details…", "arrow.clockwise") }
                 .buttonStyle(.link).font(.callout).disabled(!canReload(file))
                 .help("Looks the file up on TMDB and shows what is missing or different, before anything is changed.")
         }
@@ -276,9 +276,9 @@ struct InfoView: View {
     }
 
     /// The ID on TMDB opens its page
-    private func page(_ line: FileReport.Line, _ value: String?) -> Link<Text>? {
+    private func page(_ line: FileReport.Line, _ value: String?) -> Link<ActionLabel>? {
         guard line.label == FileReport.tmdbLabel, let value, let url = JobSettings.tmdbPage(value) else { return nil }
-        return Link(value, destination: url)
+        return Link(destination: url) { ActionLabel(value, "arrow.up.right.square") }
     }
 
     private func calculatesID(_ line: FileReport.Line, _ value: String?, _ file: InfoFile?) -> Bool {
@@ -289,7 +289,7 @@ struct InfoView: View {
         if info.work == .adding, let progress = file.progress {
             Text("Calculating… \(Int(progress * 100)) %").foregroundStyle(.secondary).monospacedDigit()
         } else {
-            Button("Calculate Unique ID") { info.addChecksums(to: file) }
+            Button { info.addChecksums(to: file) } label: { ActionLabel("Calculate Unique ID", "number") }
                 .buttonStyle(.link)
                 .disabled(info.work != nil || info.isReading || model.items.contains { $0.url == file.url && $0.isWorking })
                 .help("Reads the whole file, which can take minutes, and stores the ID with the checksums of picture and sound in its tags. Nothing else is changed.")
@@ -311,6 +311,19 @@ struct InfoView: View {
     }
     private func value(_ text: String?) -> some View {
         Text(text ?? "–").foregroundStyle(text == nil ? .tertiary : .primary).monospacedDigit().textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// A link in the table, with a symbol that shows what it does
+struct ActionLabel: View {
+    let text: String, symbol: String
+    init(_ text: String, _ symbol: String) { (self.text, self.symbol) = (text, symbol) }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Image(systemName: symbol).imageScale(.small).fontWeight(.semibold).accessibilityHidden(true)
+            Text(text)
+        }
     }
 }
 
