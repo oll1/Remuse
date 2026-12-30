@@ -406,6 +406,7 @@ public struct FileReport: Sendable {
     }
     private static let checksum = "Checksum ("
     static let originLabel = "Source Unique ID"
+    public static let dolbyTitle = "Dolby Vision"
     /// Says when the file next to it is the one that this one was made from
     private func general(next other: FileReport?, _ side: String) -> [Row] {
         general.map { row in
@@ -470,7 +471,7 @@ public struct FileReport: Sendable {
         var all = [
             withScore ? section("Quality", left?.scoreRows(isDisc), right?.scoreRows(isDisc)) : nil, section("General", left?.general(next: right, "right"), right?.general(next: left, "left")),
             section("Details", left?.tags, right?.tags),
-            section("Video", left?.checkedVideo(isDisc), right?.checkedVideo(isDisc)), section("Dolby Vision", left?.dolbyRows, right?.dolbyRows),
+            section("Video", left?.checkedVideo(isDisc), right?.checkedVideo(isDisc)), section(dolbyTitle, left?.dolbyRows, right?.dolbyRows),
         ].compactMap { $0 }
         all += tracks("Audio", left?.checkedAudio ?? [], right?.checkedAudio ?? [], [
             { $0.language == $1.language && $0.format == $1.format && $0.channels == $1.channels && $0.isSigns == $1.isSigns }, { $0.language == $1.language && $0.isSigns == $1.isSigns },

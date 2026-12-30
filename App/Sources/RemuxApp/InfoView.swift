@@ -182,7 +182,14 @@ struct InfoView: View {
                 if sections.isEmpty, info.onlyDifferences, !info.isReading { Text("No differences").foregroundStyle(.secondary) }
                 ForEach(sections) { section in
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(section.title).font(.headline).padding(.bottom, 4)
+                        Columns {
+                            Text(section.title).font(.headline)
+                        } left: {
+                            if section.title == FileReport.dolbyTitle { measuring(info.files.first) }
+                        } right: {
+                            if section.title == FileReport.dolbyTitle, info.files.count > 1 { measuring(info.files[1]) }
+                        }
+                        .padding(.bottom, 4)
                         ForEach(section.lines) { line in
                             Divider()
                             row(line)
@@ -191,6 +198,19 @@ struct InfoView: View {
                 }
             }
             .padding()
+        }
+    }
+
+    /// A link as long as the layers of this file were not measured
+    @ViewBuilder private func measuring(_ file: InfoFile?) -> some View {
+        if let file, info.toMeasure.contains(where: { $0.id == file.id }) {
+            if info.work == .measuring, let progress = file.progress {
+                Text("Measuring… \(Int(progress * 100)) %").font(.callout).foregroundStyle(.secondary).monospacedDigit()
+            } else {
+                Button("Measure Layers") { info.measure(only: file) }
+                    .buttonStyle(.link).font(.callout).disabled(info.work != nil || info.isReading)
+                    .help("Shows the size of the layers. Reads the whole file, which can take minutes.")
+            }
         }
     }
 

@@ -148,13 +148,13 @@ final class InfoModel {
         if panel.runModal() == .OK { add(panel.urls) }
     }
 
-    /// One after the other, which is faster on hard disks
-    func measure() {
+    /// One after the other, which is faster on hard disks. `only`: just this file.
+    func measure(only: InfoFile? = nil) {
         guard work == nil else { return }
         work = .measuring
         working = Task {
             defer { work = nil }
-            for file in toMeasure where !Task.isCancelled && files.contains(where: { $0.id == file.id }) {
+            for file in toMeasure where !Task.isCancelled && (only == nil || only?.id == file.id) && files.contains(where: { $0.id == file.id }) {
                 file.progress = 0
                 defer { file.progress = nil }
                 do {
