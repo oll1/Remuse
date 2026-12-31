@@ -2,7 +2,7 @@
 
 How to use, check and repair Remuse, and why it works the way it does. The [README](README.md) has a short overview of the features.
 
-- **Use:** [Rip a disc](#rip-a-disc) · [Convert a series](#convert-a-series) · [Wrong episode number](#a-file-seems-to-have-the-wrong-episode-number) · [Update existing MP4s](#update-existing-mp4s) · [Look into a file or compare two](#look-into-a-file-or-compare-two) · [Check a folder or library](#check-a-folder-or-a-whole-library) · [Finder and Shortcuts](#use-remuse-from-finder-and-shortcuts)
+- **Use:** [Rip a disc](#rip-a-disc) · [Convert a series](#convert-a-series) · [Versions of a film](#different-versions-of-a-film) · [Wrong episode number](#a-file-seems-to-have-the-wrong-episode-number) · [Update existing MP4s](#update-existing-mp4s) · [Look into a file or compare two](#look-into-a-file-or-compare-two) · [Check a folder or library](#check-a-folder-or-a-whole-library) · [Finder and Shortcuts](#use-remuse-from-finder-and-shortcuts)
 - **Maintain:** [Update or rebuild the app](#update-or-rebuild-the-app) · [Set up on a new Mac](#set-up-on-a-new-mac) · [Troubleshooting](#troubleshooting)
 - **Background:** [Decisions](#decisions) · [Open points](#open-points) · [Ideas for later](#ideas-for-later)
 
@@ -75,6 +75,17 @@ The suggestion is not always right. If in doubt, play the start of the first rip
 **Check copies completely:** turn on "Check all of each copy on other drives" in the settings. It is off by default. When all files are converted, Remuse reads each MP4 back from the NAS or USB disk and compares all of it. At 110 MB/s, that takes about 1.5 minutes for 10 GB, so it suits a long queue overnight. Stop pauses it and Start continues it. Checks that are still waiting are dropped when you quit or clear the queue. With "Remove the original after converting", the original is only removed after this check.
 
 **Disk space:** the output folder needs about the size of the source file. For files on a slow drive (NAS, USB hard disk), the Mac needs up to twice that size plus 5 GB free, because the original and the MP4 are kept there while converting. With less space, the app works directly on the other drive, which is slower.
+
+## Different versions of a film
+
+A Director's Cut and the usual version are two films, not copies. Remuse stores the version behind the year, in the file name and in the title: `Blade Runner (1982) - Director's Cut.mp4`.
+
+- **Recognized by itself:** Director's Cut, Extended, Theatrical, Unrated, Uncut, Ultimate, Special Edition, IMAX, International and Final Cut, each with "Cut", "Edition" or "Version". Also Plex's `{edition-…}` with any name. Boxes such as "Collector's Edition" don't count, because the film is the same.
+- **Typed by hand:** in the field **Version** in the Convert view, also for finished MP4s, or next to the title in the Rip view. Any name works, such as "Black and Chrome".
+- **Two versions on one disc:** select both titles in the Rip view and enter a different version next to each.
+- **In a library:** only files of the same version count as copies. When copies have different lengths, their note says that they may be different versions. Check that before deleting one.
+- **Films called "Final Cut":** in front of the year, "Final Cut" only counts as a version with a "The", as in `Blade Runner The Final Cut (1982)`, because there are films such as "Urban Legends: Final Cut". Behind the year it always counts.
+- TMDB has one entry for all versions, so their description and date are the same.
 
 ## A file seems to have the wrong episode number
 
@@ -331,6 +342,7 @@ Check what is listed before deleting it.
 | The ID on TMDB is stored in the file, as `TMDB_ID` in MP4s and Matroska's own `TMDB` in MKVs, such as `tv/1399` or `movie/8` | The next search by name is skipped, and a series chosen by hand stays chosen. It is written when converting, updating, ripping or reloading details, never only by opening a file. It is dropped when another title is typed or the year in the file name was corrected |
 | HD/4K flag. Date, genre and network from TMDB | Useful for sorting and browsing. Only the first genre is used, so files are grouped cleanly |
 | The title of an episode is only the episode title. Without one, it is `Show - S01E02` | Apple's TV app shows the series and number above it, so they were there twice. The file name keeps everything |
+| The version of a film is a part of the title, without a tag of its own | MP4 has no standard tag for it, and every player shows the title. The form `Film (Year) - Version` is also common for several versions in Plex and Jellyfin |
 | Posters from TMDB are optional and off at first | They were tried and not wanted at first. Episodes get the poster of the series. A picture that is already in an MP4 is never replaced. When the poster can't be loaded, the file is converted without it |
 | No cast, director or age rating | Apple stores them in a special format that needs an extra tool |
 

@@ -364,7 +364,7 @@ final class QueueModel {
             Preferences.applyDefaults(to: &item.settings)
             let rip = ripped.removeValue(forKey: Self.key(item.url))
             if let rip {
-                for field in [\JobSettings.title, \.year, \.quality, \.series, \.episodeTitle] { item.settings[keyPath: field] = rip.settings[keyPath: field] }
+                for field in [\JobSettings.title, \.year, \.edition, \.quality, \.series, \.episodeTitle] { item.settings[keyPath: field] = rip.settings[keyPath: field] }
                 (item.settings.kind, item.settings.season, item.settings.episode) = (rip.settings.kind, rip.settings.season, rip.settings.episode)
                 item.settings.extraAudio = info.tracks(in: rip.languages, besides: item.settings.audioTrack)
             }

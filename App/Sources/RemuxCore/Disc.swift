@@ -55,7 +55,10 @@ public struct Disc: Sendable, Equatable {
     // MARK: Suggestions
 
     /// Name for the search, without "Season 1", "Disc 2" and similar words
-    public var suggestedName: String {
+    public var suggestedName: String { Edition.split(title: fullName).title }
+    /// "Director's Cut" in the name of the disc
+    public var suggestedEdition: String { Edition.split(title: fullName).edition }
+    private var fullName: String {
         var text = name.isEmpty ? volume : name
         if !text.contains(" ") { text = text.replacingOccurrences(of: "[._]+", with: " ", options: .regularExpression) }
         if text == text.uppercased() { text = text.capitalized }

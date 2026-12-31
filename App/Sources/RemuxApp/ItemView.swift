@@ -225,6 +225,8 @@ struct ItemView: View {
             item.dropFound()
         }
         TextField("Year", text: $item.settings.year, prompt: Text("optional"))
+        TextField("Version", text: $item.settings.edition, prompt: Text("optional, e.g. Director's Cut"))
+            .help("Added to the file name and the title. Different versions of a film don't count as copies.")
         if !item.onlyUpdates {
             TextField("Quality", text: $item.settings.quality, prompt: Text("optional, e.g. 2160p"))
                 .help("Added to the file name only")

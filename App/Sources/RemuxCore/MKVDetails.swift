@@ -45,10 +45,10 @@ public enum MKVDetails {
             if named.kind == .tvShow, (named.season, named.episode) != (season, episode) { return nil }
             (s.kind, s.series, s.season, s.episode) = (.tvShow, tag("show"), season, episode)
             s.episodeTitle = Metadata.episodeTitle(info.title, of: s) ?? s.episodeTitle
-        } else if named.kind == .movie, let m = info.title.wholeMatch(of: #/(.+?) *\(((?:19|20)\d{2})\)/#) {
+        } else if named.kind == .movie, let m = info.title.wholeMatch(of: #/(.+?) *\(((?:19|20)\d{2})\)(?: [-–] .+)?/#) {
             // Other titles are often only the name of the disc or of a download
             if !named.year.isEmpty, named.year != m.2, named.title.lowercased() != m.1.lowercased() { return nil }
-            (s.title, s.year) = (String(m.1), String(m.2))
+            s.useMovieTitle(info.title)
         }
         s.description = tag("synopsis").isEmpty ? tag("description") : tag("synopsis")
         s.date = tag("date"); s.genre = tag("genre"); s.network = tag("network")

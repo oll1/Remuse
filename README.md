@@ -71,7 +71,7 @@ Drop in MKV files or a folder, check the title and tracks, and press Start.
 ### What saves you work
 
 - **Missing details can be added later.** "Reload Details…" in the Info view compares an MP4 or MKV with TMDB and lists what is missing or different. You choose what is written. The ID on TMDB is stored in the file, so it is found at once the next time.
-- **Names are read from the files,** such as `Movie (2022) - 2160p.mkv` or `Show (2015) - S01E02 - Episode Title.mkv`. TMDB adds what is missing.
+- **Names are read from the files,** such as `Movie (2022) - 2160p.mkv` or `Show (2015) - S01E02 - Episode Title.mkv`. TMDB adds what is missing. Versions such as "Director's Cut" are kept apart from the usual film.
 - **Whole seasons:** choose the series for one episode, and the others use it too. "Continue Series" numbers files without useful names.
 - **Wrong episode numbers are noticed:** if the length of a file fits another episode better, Remuse says so and can correct it.
 - **Folders can be added again:** files that already have an MP4 are left out.

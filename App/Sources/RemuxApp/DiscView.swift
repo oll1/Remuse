@@ -177,6 +177,9 @@ struct DiscView: View {
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([rip.file]) }.controlSize(.small)
             } else if disc.kind == .tvShow, disc.selection.contains(title.id) {
                 NumberField(label: "Episode", value: Binding { disc.number(of: title) } set: { disc.setNumber($0, of: title) }).help("Episode")
+            } else if disc.kind == .movie, disc.selection.contains(title.id) {
+                TextField("Version", text: Binding { disc.edition(of: title) } set: { disc.setEdition($0, of: title) }, prompt: Text("Version"))
+                    .labelsHidden().textFieldStyle(.roundedBorder).frame(width: 150).help("Version of the film, such as “Director's Cut”. Can stay empty.")
             }
         }
     }

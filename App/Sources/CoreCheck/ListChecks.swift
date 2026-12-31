@@ -89,3 +89,72 @@ func checkUpdate(in folder: URL) async throws {
     let result = await stopped.result, rest = try fm.contentsOfDirectory(atPath: target.path)
     check("update: cancelled", (try? result.get()) == nil && rest.count == 1, "\(result)")
 }
+
+/// "Director's Cut" and other versions of a film
+func checkEditions(in folder: URL) async throws {
+    let fm = FileManager.default
+    try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+    for (name, want) in [
+        ("Blade Runner (1982) - Director's Cut", "Blade Runner|1982|Director's Cut|"), ("Blade Runner (1982) - Director’s Cut - 2160p", "Blade Runner|1982|Director's Cut|2160p"),
+        ("Film (2020) - 1080p - Extended", "Film|2020|Extended|1080p"), ("Film (2020) Extended Cut", "Film|2020|Extended Cut|"), ("Film (2020) [Unrated]", "Film|2020|Unrated|"),
+        ("Film.2003.EXTENDED.1080p.BluRay", "Film|2003|Extended|"), ("Blade.Runner.The.Final.Cut.1982.UHD", "Blade Runner|1982|Final Cut|"), ("Film - Directors Cut (2005)", "Film|2005|Director's Cut|"),
+        ("Film (Extended Edition) (2001) - 2160p", "Film|2001|Extended Edition|2160p"), ("Film - Theatrical Version", "Film||Theatrical Version|"), ("Film - IMAX - 2160p", "Film||IMAX|2160p"),
+        ("Film (1982) {edition-Black and Chrome}", "Film|1982|Black and Chrome|"), ("Film (1982) {edition-Director's Cut} - 2160p", "Film|1982|Director's Cut|2160p"),
+        // Titles, not versions
+        ("The Final Cut (2004)", "The Final Cut|2004||"), ("Urban Legends - Final Cut (2000)", "Urban Legends - Final Cut|2000||"), ("Final Cut (2022)", "Final Cut|2022||"), ("Uncut Gems (2019)", "Uncut Gems|2019||"),
+        ("Extended Family (2023) - 1080p", "Extended Family|2023||1080p"), ("Unrated (2009)", "Unrated|2009||"), ("Suzume (2022) - 4K HDR Remux", "Suzume|2022||4K HDR Remux"), ("The Ultimate Gift (2006)", "The Ultimate Gift|2006||"),
+    ] {
+        let s = JobSettings.named(URL(fileURLWithPath: "/x/\(name).mkv")), found = [s.title, s.year, s.edition, s.quality].joined(separator: "|")
+        check("version: \(name)", found == want, found)
+    }
+    let show = JobSettings.named(URL(fileURLWithPath: "/x/Show (2015) - S01E02 - Extended.mkv"))
+    check("version: not for episodes", show.episodeTitle == "Extended" && show.edition.isEmpty)
+    var s = JobSettings()
+    (s.title, s.year, s.quality, s.edition) = ("Blade Runner", "1982", "2160p", " Director's Cut ")
+    check("version: name and title", s.name == "Blade Runner (1982) - Director's Cut - 2160p" && s.tags.contains("title=Blade Runner (1982) - Director's Cut"), s.name)
+    check("version: read again from its own name", JobSettings.named(URL(fileURLWithPath: "/x/\(s.fileName)")).name == s.name)
+    check("version: same one", Edition.key("Extended") == Edition.key("The Extended Edition") && Edition.key("Director’s Cut") == Edition.key("directors cut") && Edition.key("Final Cut") != Edition.key("Director's Cut") && Edition.key("") == "" && !Edition.key("The Cut").isEmpty)
+    func title(_ text: String, _ start: JobSettings = .init()) -> String { var s = start; s.useMovieTitle(text); return [s.title, s.year, s.edition].joined(separator: "|") }
+    check("version: titles in files", title("Mad Max (2015) - Black and Chrome") == "Mad Max|2015|Black and Chrome" && title("Film (2020) - 1080p") == "Film (2020) - 1080p||" && title("Film (2020)") == "Film|2020|" && title("Film (2020)", s) == "Film|2020| Director's Cut ")
+
+    // In a real MP4 and MKV
+    let mp4 = folder.appendingPathComponent("a.mp4"), mkv = folder.appendingPathComponent("a.mkv")
+    for file in [mp4, mkv] {
+        _ = try await ProcessRunner.output(Tools.locate("ffmpeg"), ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=24:d=1", "-f", "lavfi", "-i", "anoisesrc=d=1", "-c:v", "libx264", "-c:a", "aac", "-metadata", "title=Fog (2015)", file.path])
+    }
+    var info = try await MediaInfo.read(mp4)
+    let base = Metadata.settings(of: info)
+    var new = base
+    new.edition = "Black and Chrome"
+    let changes = Metadata.changes(for: info, settings: new, base: base)
+    info = try await Metadata.update(mp4, changes)
+    check("version: added to a finished MP4", info.tags["title"] == "Fog (2015) - Black and Chrome" && Metadata.known(info).settings.edition == "Black and Chrome" && Metadata.known(info).settings.title == "Fog", info.tags["title"] ?? "")
+    if MKVTags.hasTools {
+        try await MKVDetails.copy(from: mp4, to: mkv)
+        let read = Metadata.known(try await MediaInfo.read(mkv)).settings
+        check("version: copied to the MKV", read.edition == "Black and Chrome" && read.title == "Fog" && read.year == "2015", "\(read)")
+    }
+    let link = { (name: String) in URL(fileURLWithPath: "/x/\(name).mp4") }
+    check("version: new names", Renaming.name(for: link("Blade Runner (1982)"), s) == "Blade Runner (1982) - Director's Cut" || Renaming.name(for: link("Blade Runner (1982)"), s) == s.name)
+    check("version: other ways to write it stay", ["Blade Runner (1982) {edition-Director's Cut} - 2160p", "Blade Runner (1982) - 2160p - Directors Cut"].allSatisfy { Renaming.name(for: link($0), s) == nil })
+
+    // In a list
+    func video(_ name: String, _ minutes: Double = 110, _ height: Int = 2160) throws -> Library.File {
+        var f = Library.File(URL(fileURLWithPath: "/lib/\(name)"))
+        let json = #"{"streams":[{"codec_type":"video","codec_name":"hevc","width":\#(height * 16 / 9),"height":\#(height)},{"codec_type":"audio","codec_name":"ac3","channels":6,"tags":{"language":"eng"}}],"format":{"format_name":"matroska","duration":"\#(minutes * 60)"}}"#
+        f.report = try FileReport.parse(Data(json.utf8), bytes: 5_000_000_000, url: f.url)
+        f.canConvert = f.url.pathExtension == "mkv"
+        return f
+    }
+    let rows = Library.rows(try [video("Film (2020).mp4"), video("Film (2020) - Extended.mkv", 130), video("Film (2020) - Extended Cut.mp4", 130, 1080), video("Film (2020) - Director's Cut.mkv", 125), video("Fog (2015).mkv", 100), video("Fog (2015) - 1080p.mkv", 118, 1080)])
+    func row(_ name: String) -> Library.Row { rows.first { $0.name == name }! }
+    check("version: only the same version is a copy", row("Film (2020).mp4").others.isEmpty && row("Film (2020) - Director's Cut.mkv").others.isEmpty && row("Film (2020) - Extended.mkv").others.map(\.lastPathComponent) == ["Film (2020) - Extended Cut.mp4"])
+    check("version: each one needs its own MP4", row("Film (2020) - Director's Cut.mkv").needsMP4 && !row("Film (2020) - Extended.mkv").needsMP4)
+    check("version: copies with another length are marked", row("Fog (2015).mkv").copyText?.contains("another version") == true && row("Film (2020) - Extended.mkv").copyText?.contains("another version") == false, row("Fog (2015).mkv").copyText ?? "")
+    var theatrical = s, plain = s
+    (theatrical.edition, plain.edition) = ("Theatrical", "")
+    check("version: not used to repair another one", !Library.isSame(s, theatrical) && Library.isSame(s, plain))
+
+    func disc(_ name: String) -> String { var d = Disc(); d.volume = name; return d.suggestedName + "|" + d.suggestedEdition }
+    check("version: name of a disc", disc("BLADE_RUNNER_DIRECTORS_CUT") == "Blade Runner|Director's Cut" && disc("SUZUME") == "Suzume|" && disc("THE_FINAL_CUT") == "The Final Cut|", disc("BLADE_RUNNER_DIRECTORS_CUT"))
+}

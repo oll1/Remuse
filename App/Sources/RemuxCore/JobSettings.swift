@@ -10,6 +10,8 @@ public enum AudioFormat: String, CaseIterable, Sendable {
 public struct JobSettings: Sendable, Equatable {
     public var kind = MediaKind.movie
     public var title = "", year = "", quality = ""  // movie; the quality only appears in the file name
+    /// The version of a movie, such as "Director's Cut". Empty for the usual one.
+    public var edition = ""
     public var series = "", season = 1, episode = 1, episodeTitle = ""  // TV show
     public var description = "", genre = "", network = ""
     public var date = ""  // release or first broadcast, e.g. 2015-01-31
@@ -43,7 +45,7 @@ public struct JobSettings: Sendable, Equatable {
     var seriesFolderName: String { fileSafe(series) }
     var episodeID: String { String(format: "S%02dE%02d", season, episode) }
     private var parts: [String] {
-        if kind == .movie { return [trimmed(title) + (trimmed(year).isEmpty ? "" : " (\(trimmed(year)))")] }
+        if kind == .movie { return [trimmed(title) + (trimmed(year).isEmpty ? "" : " (\(trimmed(year)))"), trimmed(edition)].filter { !$0.isEmpty } }
         return [trimmed(series), episodeID, trimmed(episodeTitle)].filter { !$0.isEmpty }
     }
 
@@ -117,6 +119,8 @@ public struct JobSettings: Sendable, Equatable {
         if let raw = name.firstMatch(of: #/[_ -]+t\d{2,}$/#) {
             name = title.isEmpty ? String(name[..<raw.range.lowerBound]) : title
         }
+        let marked = Edition.split(braces: name)
+        name = marked.rest
         // Dots and underscores only stand for spaces when there are no real ones ("Mr. Robot")
         if !name.contains(" ") { name = name.replacingOccurrences(of: "[._]+", with: " ", options: .regularExpression) }
 
@@ -137,11 +141,28 @@ public struct JobSettings: Sendable, Equatable {
         if let (range, value) = year, !trimmedName(name[..<range.lowerBound]).isEmpty {
             s.title = trimmedName(name[..<range.lowerBound])
             s.year = String(value)
-            s.quality = afterDash(name[range.upperBound...])
+            let end = Edition.split(end: String(name[range.upperBound...]))
+            s.edition = end.edition
+            s.quality = afterDash(end.rest[...])
         } else {
             (s.title, s.quality) = splitQuality(trimmedName(name[...]))
         }
+        if s.edition.isEmpty { (s.title, s.edition) = Edition.split(title: s.title) }
+        if !marked.edition.isEmpty { s.edition = marked.edition }
         return s
+    }
+
+    /// Title, year and version as they are stored in files: "Film (1982) - Director's Cut"
+    mutating func useMovieTitle(_ text: String) {
+        var found = (title: text, edition: "")
+        if let m = text.wholeMatch(of: #/(.+?) *\(((?:19|20)\d{2})\)(?: [-–] (.+))?/#), m.3.map({ Self.quality(in: String($0)) == nil }) ?? true {
+            (found.title, year) = (String(m.1), String(m.2))
+            found.edition = m.3.map { String($0).trimmingCharacters(in: .whitespaces) } ?? ""
+        }
+        if found.edition.isEmpty { found = Edition.split(title: found.title) }
+        title = found.title
+        // Otherwise the one in the name of the file stays
+        if !found.edition.isEmpty { edition = found.edition }
     }
 
     /// "1080p" at the end of the name of an episode

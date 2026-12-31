@@ -21,6 +21,12 @@ public struct Renaming: Sendable, Identifiable, Equatable {
         if s.kind == .tvShow, named.kind == .tvShow, !named.series.isEmpty, TMDB.simplified(Library.withoutYear(named.series).name) == TMDB.simplified(Library.withoutYear(s.series).name) { s.series = named.series }
         var new = s.name
         if s.kind == .tvShow, let quality = JobSettings.quality(in: old) { new += " - \(quality)" }
+        // "{edition-…}" and "1080p - Extended" are fine as they are
+        if s.kind == .movie, !s.edition.isEmpty, Edition.key(named.edition) == Edition.key(s.edition) {
+            var same = s
+            same.edition = named.edition
+            if TMDB.simplified(named.name) == TMDB.simplified(same.name) { return nil }
+        }
         return new.isEmpty || TMDB.simplified(new) == TMDB.simplified(old) ? nil : new
     }
 

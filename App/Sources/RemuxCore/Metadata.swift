@@ -43,10 +43,7 @@ public enum Metadata {
             s.season = Int(tag("season_number")) ?? s.season
             s.episode = Int(tag("episode_sort")) ?? s.episode
             s.episodeTitle = episodeTitle(title, of: s) ?? s.episodeTitle
-        } else if !title.isEmpty {
-            if let m = title.wholeMatch(of: #/(.+?) *\(((?:19|20)\d{2})\)/#) { (s.title, s.year) = (String(m.1), String(m.2)) }
-            else { s.title = title }
-        }
+        } else if !title.isEmpty { s.useMovieTitle(title) }
         s.description = tag("synopsis").isEmpty ? tag("description") : tag("synopsis")
         s.date = tag("date"); s.genre = tag("genre"); s.network = tag("network")
         s.useTMDB(tag(JobSettings.tmdbTag))

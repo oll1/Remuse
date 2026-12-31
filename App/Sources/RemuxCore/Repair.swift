@@ -159,7 +159,8 @@ extension Library {
         guard a.kind == b.kind else { return false }
         func name(_ s: String) -> String { TMDB.simplified(withoutYear(s).name) }
         if a.kind == .tvShow { return (a.season, a.episode) == (b.season, b.episode) && name(a.series) == name(b.series) }
-        return name(a.title) == name(b.title) && (a.year == b.year || a.year.isEmpty || b.year.isEmpty)
+        func fits(_ a: String, _ b: String) -> Bool { a == b || a.isEmpty || b.isEmpty }
+        return name(a.title) == name(b.title) && fits(a.year, b.year) && fits(Edition.key(a.edition), Edition.key(b.edition))
     }
 
     /// Files with the same content, the origin, and others of the same film or episode

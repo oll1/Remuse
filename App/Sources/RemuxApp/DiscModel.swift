@@ -148,7 +148,7 @@ final class DiscModel {
         if new == old, !old.titles.isEmpty { return }  // the same disc again: keep everything
         let next = nextEpisode
         disc = new
-        (rips, numbers, error) = ([:], [:], nil)
+        (rips, numbers, editions, error) = ([:], [:], [:], nil)
         let suggestion = new.suggestion
         let continues = suggestion.kind == .tvShow && kind == .tvShow && !series.isEmpty && !old.titles.isEmpty && new.suggestedName == old.suggestedName
         kind = suggestion.kind
@@ -175,6 +175,11 @@ final class DiscModel {
         numbers[title.id] ?? firstEpisode + (chosen.firstIndex { $0.id == title.id } ?? 0)
     }
     func setNumber(_ number: Int, of title: Disc.Title) { numbers[title.id] = max(0, number) }
+
+    /// Some discs have two versions of a film
+    private var editions: [Int: String] = [:]
+    func edition(of title: Disc.Title) -> String { editions[title.id] ?? disc.suggestedEdition }
+    func setEdition(_ edition: String, of title: Disc.Title) { editions[title.id] = edition }
 
     // MARK: Lengths
 
@@ -208,6 +213,7 @@ final class DiscModel {
         var s = JobSettings()
         s.kind = kind
         (s.title, s.year, s.quality) = (self.title, year, title.quality)
+        s.edition = edition(of: title)
         (s.series, s.season, s.episode) = (series, season, number(of: title))
         s.episodeTitle = episodes[s.episode]?.episodeTitle ?? ""
         return s
@@ -220,7 +226,7 @@ final class DiscModel {
         if chosen.isEmpty { return "Choose at least one title." }
         if let problem = settings(for: chosen[0]).problem { return problem }
         if Set(chosen.map { settings(for: $0).name }).count < chosen.count {
-            return kind == .movie ? "Choose only one title for a movie." : "Two titles have the same episode number."
+            return kind == .movie ? "Choose only one title for a movie, or enter different versions next to them, such as “Director's Cut”." : "Two titles have the same episode number."
         }
         return remaining.isEmpty ? "Everything is ripped." : nil
     }

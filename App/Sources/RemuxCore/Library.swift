@@ -100,6 +100,8 @@ public enum Library {
         }
         /// The details can be looked up again
         public var canReload: Bool { file.map { $0.report?.canReload == true && !$0.isTest } ?? false }
+        /// Than another copy of the same film
+        var hasOtherLength = false
         public var isEpisode: Bool { file?.settings.kind == .tvShow }
 
         /// Another name that fits the details of an MP4
@@ -113,7 +115,8 @@ public enum Library {
         public var apple: String { file?.report?.appleShort ?? "" }
         public var bytes: Int64 { file?.report?.bytes ?? 0 }
         public var problemCount: Int { file?.error == nil ? problems.count : 100 }
-        public var copyText: String? {
+        public var copyText: String? { copyKind.map { $0 + (hasOtherLength ? ". The lengths are different, so it may be another version of the film" : "") } }
+        private var copyKind: String? {
             switch copy {
             case .best: "The better copy"
             case .equal: "\(others.count + 1) copies, practically equal"
@@ -194,11 +197,14 @@ public enum Library {
             let readable = files.indices.filter { !files[$0].isTest && files[$0].report != nil }
             let same = Dictionary(grouping: readable) { i in
                 let s = files[i].settings
-                return keys[i] + (s.kind == .tvShow ? " \(s.season) \(s.episode) \(files[i].lastEpisode)" : "")
+                return keys[i] + (s.kind == .tvShow ? " \(s.season) \(s.episode) \(files[i].lastEpisode)" : " \(Edition.key(s.edition))")
             }
             for all in same.values where all.count > 1 {
                 for i in all {
                     rows[i].others = all.filter { $0 != i }.map { files[$0].url }
+                    // Perhaps the name doesn't say that it is a Director's Cut
+                    let length = files[i].report!.duration
+                    rows[i].hasOtherLength = files[i].settings.kind == .movie && all.contains { abs(files[$0].report!.duration - length) > max(60, length * 0.01) }
                     // The mark of an encoder may come from the disc, which only the other copy shows
                     let isDisc = all.contains { $0 != i && FileReport.isDiscVideo(files[i].report, files[$0].report) }
                     if isDisc { rows[i].points = files[i].report!.score(true).total }
