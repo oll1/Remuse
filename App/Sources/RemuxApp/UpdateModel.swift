@@ -43,16 +43,44 @@ final class UpdateModel {
 
     func checkIfDue() {
         guard Preferences.checksForUpdates, lastCheck.map({ Date().timeIntervalSince($0) > 86_400 }) ?? true else { return }
-        check()
+        Task { await check() }
     }
 
-    func check() {
+    func check() async {
         guard !isChecking, let commitDate else { return }
         isChecking = true
         lastCheck = Date()
+        let new = await Release.check(version: version, commitDate: commitDate)
+        // A download belongs to the version it was started for
+        if new != answer, download != .none { loading?.cancel(); download = .none }
+        answer = new
+        isChecking = false
+    }
+
+    /// From the menu, so it always says something: a newer version in the window, everything else as a message
+    func checkNow(showWindow: @escaping () -> NSWindow?) {
         Task {
-            answer = await Release.check(version: version, commitDate: commitDate)
-            isChecking = false
+            await check()
+            isHidden = false
+            let window = showWindow()
+            if case .newer = answer { return }
+            let alert = NSAlert()
+            alert.messageText = commitDate == nil ? "This copy can't be compared" : answer == .current ? "Remuse is up to date" : "The check did not work"
+            alert.informativeText = answer == .current ? "Version \(version) is the latest one." : status
+            // Attached to the window: with runModal, conversions would wait until it is closed
+            if let window { await alert.beginSheetModal(for: window) } else { alert.runModal() }
+        }
+    }
+
+    var status: String {
+        if commitDate == nil { return "This copy doesn't know its date, because it was built without Git." }
+        if isChecking { return "Checking…" }
+        return switch answer {
+        case .current: "This is the latest version."
+        case .newer(let release): "Version \(release.version) is available."
+        case .needsLogin: "GitHub doesn't show the versions without a login. Run these in Terminal: brew install gh, then gh auth login"
+        case .failed(let text): text
+        case nil: "Not checked yet."
         }
     }
 }
@@ -63,24 +91,25 @@ struct UpdateNotice: View {
 
     var body: some View {
         if case .newer(let release) = updates.answer, !updates.isHidden {
-            HStack(spacing: 10) {
-                Image(systemName: "arrow.down.circle.fill").foregroundStyle(.tint)
+            HStack(spacing: 6) {
+                Image(systemName: "sparkles").foregroundStyle(.tint).padding(.trailing, 4).accessibilityHidden(true)
                 switch updates.download {
-                case .none: Text("Version \(release.version) of Remuse is available.")
-                case .loading: Text("Downloading version \(release.version)…")
+                case .none: Text("Remuse \(release.version) is available")
+                case .loading: Text("Downloading Remuse \(release.version)…")
                 case .opened: Text("Quit Remuse, then drag the new version to Applications and choose Replace.")
                 case .failed(let text): Text(text).foregroundStyle(Readable(color: .red)).textSelection(.enabled)
                 }
                 Spacer()
                 UpdateButtons(updates: updates, release: release)
                 if case .loading = updates.download {} else {
-                    Button("Later") { updates.isHidden = true }.help("Remuse tells you again when it starts the next time")
+                    IconButton("Later. Remuse tells you again when it starts the next time.", "xmark") { updates.isHidden = true }
                 }
             }
             .font(.callout)
-            .padding(.horizontal).padding(.vertical, 8)
+            .padding(.horizontal, 14).padding(.vertical, 6)
             .background(.bar)
             .overlay(alignment: .top) { Divider() }
+            .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
 }
@@ -93,18 +122,53 @@ struct UpdateButtons: View {
     var body: some View {
         switch updates.download {
         case .loading(let value):
-            ProgressView(value: value).frame(width: 120)
-            Button("Cancel") { updates.cancel() }
+            ProgressView(value: value).frame(width: 140)
+            IconButton("Cancel the download", "stop.fill") { updates.cancel() }
         case .opened(let file):
-            Button("Open Again") { if !NSWorkspace.shared.open(file) { updates.downloadAndOpen() } }
-            Button("Quit Remuse") { NSApp.terminate(nil) }
+            IconButton("Open the disk image again", "externaldrive") { if !NSWorkspace.shared.open(file) { updates.downloadAndOpen() } }
+            IconButton("Quit Remuse", "power") { NSApp.terminate(nil) }
         case .none, .failed:
-            Link("What's New", destination: release.page).help("Opens the page of this version on GitHub")
+            IconButton("What's new, on GitHub", "list.bullet") { NSWorkspace.shared.open(release.page) }
             if release.hasInstaller {
-                Button(updates.download == .none ? "Download and Open" : "Try Again") { updates.downloadAndOpen() }
-                    .help("Downloads the disk image, checks it and opens it in Finder")
+                IconButton(updates.download == .none ? "Download and open" : "Try again", updates.download == .none ? "arrow.down.circle" : "arrow.clockwise") { updates.downloadAndOpen() }
             }
         }
+    }
+}
+
+/// A small button without a frame, that shows its background when the pointer is on it
+struct IconButton: View {
+    let title: String, symbol: String
+    let action: () -> Void
+    @State private var isHovered = false
+
+    init(_ title: String, _ symbol: String, action: @escaping () -> Void) { (self.title, self.symbol, self.action) = (title, symbol, action) }
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: 26, height: 24)
+                .background(.quaternary.opacity(isHovered ? 1 : 0), in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .animation(.easeOut(duration: 0.12), value: isHovered)
+        .help(title)
+        .accessibilityLabel(title)
+    }
+}
+
+/// In the Remuse menu
+struct UpdateCommands: View {
+    let updates: UpdateModel
+    let showWindow: () -> NSWindow?
+    @AppStorage(Preferences.checksForUpdatesKey) private var isAutomatic = true
+
+    var body: some View {
+        Button("Check for Updates…") { updates.checkNow(showWindow: showWindow) }.disabled(updates.isChecking)
+        Toggle("Check for Updates Automatically", isOn: $isAutomatic)
     }
 }
 
@@ -115,12 +179,12 @@ struct UpdateSection: View {
 
     var body: some View {
         Section {
-            Toggle("Look for new versions on GitHub", isOn: $checksForUpdates)
+            Toggle("Check for updates automatically", isOn: $checksForUpdates)
             LabeledContent {
-                Button("Check Now") { updates.isHidden = false; updates.check() }.disabled(updates.isChecking || updates.commitDate == nil)
+                Button("Check Now") { updates.isHidden = false; Task { await updates.check() } }.disabled(updates.isChecking || updates.commitDate == nil)
             } label: {
                 Text("Version \(updates.version)")
-                Text(status)
+                Text(updates.status)
             }
             if case .newer(let release) = updates.answer {
                 LabeledContent {
@@ -133,18 +197,6 @@ struct UpdateSection: View {
             }
         } header: {
             Text("Updates")
-        }
-    }
-
-    private var status: String {
-        if updates.commitDate == nil { return "This copy doesn't know its date, so it can't be compared." }
-        if updates.isChecking { return "Checking…" }
-        return switch updates.answer {
-        case .current: "This is the latest version."
-        case .newer: "A newer version is available."
-        case .needsLogin: "GitHub doesn't show the versions without a login, because the project is private. Run these in Terminal: brew install gh, then gh auth login"
-        case .failed(let text): text
-        case nil: "Not checked yet."
         }
     }
 }

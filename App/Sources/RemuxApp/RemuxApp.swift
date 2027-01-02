@@ -12,6 +12,7 @@ struct RemuxApp: App {
         .defaultSize(width: 960, height: 640)
         .commands {
             CommandGroup(after: .appInfo) {
+                UpdateCommands(updates: delegate.model.updates) { delegate.showWindow() }
                 Button("Install Missing Programs…") { delegate.showInstallHelp() }
             }
             CommandGroup(replacing: .newItem) {
@@ -57,11 +58,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if Bundle.main.object(forInfoDictionaryKey: "NSServices") != nil { NSApp.servicesProvider = self }
     }
 
+    @discardableResult func showWindow() -> NSWindow? {
+        let window = NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true }
+        window?.deminiaturize(nil)
+        window?.makeKeyAndOrderFront(nil)
+        return window
+    }
+
     func showInstallHelp() {
         model.tools.check()
-        guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true }) else { return }
-        window.deminiaturize(nil)
-        window.makeKeyAndOrderFront(nil)
+        guard let window = showWindow() else { return }
         // Another sheet has to be closed first
         if window.attachedSheet == nil { model.tools.showsHelp = true } else if !model.tools.showsHelp { NSSound.beep() }
     }

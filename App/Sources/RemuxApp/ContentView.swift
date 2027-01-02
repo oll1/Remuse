@@ -19,6 +19,8 @@ struct ContentView: View {
                 UpdateNotice(updates: model.updates)
                 OtherWork(model: model)
             }
+            .animation(.smooth(duration: 0.25), value: model.updates.answer)
+            .animation(.smooth(duration: 0.25), value: model.updates.isHidden)
         }
         .toolbar {
             ToolbarItem(placement: .principal) {
