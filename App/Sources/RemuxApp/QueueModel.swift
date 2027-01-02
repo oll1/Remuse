@@ -221,6 +221,15 @@ final class QueueModel {
         guard let path = item.found?.poster, !path.isEmpty else { return nil }
         return try await poster(path)
     }
+    /// A small one for the library. Nil when TMDB has none.
+    func smallPoster(_ tile: Library.Tile) async throws -> Poster? {
+        guard let key = Preferences.tmdbKey else { return nil }
+        var id = tile.tmdbID
+        if id == nil, let title = tile.title { id = try await match(title, tile.isShow ? .tvShow : .movie, key: key)?.id }
+        guard let id else { return nil }
+        let path = try await tile.isShow ? seriesDetails(id, key: key).poster : TMDB(key: key).movie(id).poster
+        return path.isEmpty ? nil : try await Poster.load(path, width: 342)
+    }
     func poster(_ path: String) async throws -> Poster {
         let loading = posters[path] ?? Task { try await Poster.load(path) }
         posters[path] = loading

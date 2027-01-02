@@ -21,7 +21,8 @@ final class LibraryModel {
 
     @ObservationIgnored weak var queue: QueueModel?
     private(set) var folders: [URL] = []
-    private(set) var rows: [Library.Row] = []
+    private(set) var rows: [Library.Row] = [] { didSet { overview = Library.overview(rows) } }
+    private(set) var overview = Library.overview([])
     /// Files that were read, and all files
     private(set) var done = 0
     private(set) var total = 0
@@ -30,6 +31,18 @@ final class LibraryModel {
     private(set) var step: Step?
     private(set) var note: String?
     var filter = Filter.all
+    /// Typed text and filters, together with the one above
+    var search = Library.Search() {
+        didSet { if comesFromCovers, search.group == nil { (comesFromCovers, layout) = (false, .covers) } }
+    }
+    enum Layout: String, CaseIterable { case list, groups, covers }
+    var layout = Layout(rawValue: UserDefaults.standard.string(forKey: "libraryLayout") ?? "") ?? .list { didSet { if !comesFromCovers { UserDefaults.standard.set(layout.rawValue, forKey: "libraryLayout") } } }
+    /// A cover was clicked, so the way back leads there
+    private var comesFromCovers = false
+    /// Groups that are open. While searching, all are open except for those closed by hand.
+    private var opened: Set<Library.Row.ID> = []
+    private var closed: Set<Library.Row.ID> = []
+    let covers = CoverStore()
     var order = [KeyPathComparator(\Library.Row.order)]
     var selection: Set<Library.Row.ID> = []
 
@@ -45,6 +58,7 @@ final class LibraryModel {
     private(set) var reloads: [DetailsReload.Item] = []
     var isReloading = false
     var showsOverview = false
+    var showsUpgrades = false
     /// While looking for damage or copying details
     private(set) var progress = ConversionProgress(step: "")
 
@@ -54,9 +68,55 @@ final class LibraryModel {
     @ObservationIgnored private var waiting: [Int] = []
 
     var isOpen: Bool { !folders.isEmpty }
-    var shown: [Library.Row] { rows.filter(filter.fits).sorted(using: order) }
-    var selected: [Library.Row] { rows.filter { selection.contains($0.id) && filter.fits($0) } }
-    var summary: String { Library.summary(rows) }
+    private var found: [Library.Row] { search.filter(filter == .all ? rows : rows.filter(filter.fits)) }
+    var shown: [Library.Row] { found.sorted(using: order) }
+    var tree: [Library.Branch] { Library.tree(found, of: rows, sortedBy: order) }
+    var tiles: [Library.Tile] { Library.tiles(found) }
+    var selected: [Library.Row] { found.filter { selection.contains($0.id) } }
+    var isFiltered: Bool { filter != .all || search.isActive }
+
+    func isOpen(_ id: Library.Row.ID) -> Bool { isFiltered ? !closed.contains(id) : opened.contains(id) }
+    func open(_ id: Library.Row.ID, _ on: Bool) {
+        if isFiltered { if on { closed.remove(id) } else { closed.insert(id) } } else if on { opened.insert(id) } else { opened.remove(id) }
+    }
+
+    /// Files instead of the lines above them
+    func files(_ ids: Set<Library.Row.ID>) -> Set<Library.Row.ID> {
+        guard ids.contains(where: { $0.hasPrefix("group ") }) else { return ids }
+        func members(_ branch: Library.Branch) -> [Library.Row.ID] { ids.contains(branch.id) ? branch.row.heading?.members ?? [] : branch.branches.flatMap(members) }
+        return ids.filter { !$0.hasPrefix("group ") }.union(tree.flatMap(members))
+    }
+
+    /// What the menu works on: the selected files, otherwise those that are shown. Nil for all.
+    var scope: Set<Library.Row.ID>? {
+        let chosen = layout == .covers ? [] : files(selection).intersection(found.map(\.id))
+        return chosen.count > 1 ? chosen : isFiltered ? Set(found.map(\.id)) : nil
+    }
+    var scopeText: String {
+        let chosen = layout == .covers ? 0 : files(selection).intersection(found.map(\.id)).count, count = found.count { $0.file != nil }
+        return chosen > 1 ? "For the \(chosen) selected files" : isFiltered ? "For the \(count) file\(count == 1 ? "" : "s") shown" : "For all files"
+    }
+
+    /// From the overview or the upgrades
+    func show(_ new: Library.Search) {
+        comesFromCovers = false
+        if layout == .covers { layout = .groups }
+        (filter, selection, closed, search) = (.all, [], [], new)
+    }
+    func show(_ tile: Library.Tile) {
+        comesFromCovers = true
+        layout = .groups
+        (selection, closed) = ([], [])
+        search.group = tile.search
+    }
+    func clearSearch() {
+        filter = .all
+        search = .init()
+    }
+    var summary: String {
+        let text = Library.summary(rows)
+        return isFiltered ? "\(found.count { $0.file != nil }) shown of " + text : text
+    }
 
     func open(_ new: [URL]) {
         close()
@@ -69,6 +129,9 @@ final class LibraryModel {
         task = nil
         (folders, files, rows, selection, step, note) = ([], [], [], [], nil, nil)
         (filter, done, total) = (.all, 0, 0)
+        clearSearch()
+        (comesFromCovers, opened, closed, showsUpgrades) = (false, [], [], false)
+        covers.clear()
         (renamings, renamed, isRenaming, episodes) = ([], [], false, [:])
         (copies, isCopying) = ([], false)
         (reloads, isReloading, showsOverview) = ([], false, false)
@@ -173,10 +236,17 @@ final class LibraryModel {
     /// Adds them to the queue, where they can be checked before starting
     func convert(episodes: Bool) {
         guard let queue else { return }
-        queue.add(withoutMP4(episodes: episodes).compactMap(\.file?.url))
+        queue.add(withoutMP4(episodes: episodes, scope).compactMap(\.file?.url))
         queue.tab = .convert
     }
-    func withoutMP4(episodes: Bool) -> [Library.Row] { rows.filter { $0.needsMP4 && $0.isEpisode == episodes } }
+    func withoutMP4(episodes: Bool, _ ids: Set<Library.Row.ID>? = nil) -> [Library.Row] { rows.filter { $0.needsMP4 && $0.isEpisode == episodes && ids?.contains($0.id) ?? true } }
+
+    /// The IDs of the rows are the paths of the files
+    func renamings(_ ids: Set<Library.Row.ID>?) -> [Renaming] { renamings.filter { ids?.contains($0.id.path) ?? true } }
+    func copies(_ ids: Set<Library.Row.ID>?) -> [DetailsCopy] {
+        guard let ids else { return copies }
+        return copies.filter { ids.contains($0.mkv.path) || ids.contains($0.mp4.path) }
+    }
 
     func rename(_ chosen: [Renaming]) { move(chosen, isUndo: false) }
     func undoRenaming() { move(renamed.reversed().map(\.reversed), isUndo: true) }

@@ -12,6 +12,13 @@ struct LibraryView: View {
             Divider()
             if library.rows.isEmpty {
                 Spacer()
+            } else if library.isFiltered, library.shown.isEmpty {
+                ContentUnavailableView {
+                    Label("Nothing found", systemImage: "magnifyingglass")
+                } description: { Text("No file fits the search and filters.") } actions: { Button("Show All Files") { library.clearSearch() } }
+                .frame(maxHeight: .infinity)
+            } else if library.layout == .covers {
+                CoversView(model: model, library: library)
             } else {
                 table
                 if let row = library.selected.first, library.selected.count == 1 {
@@ -24,6 +31,7 @@ struct LibraryView: View {
         .sheet(isPresented: $library.isCopying) { CopyDetailsView(library: library) }
         .sheet(isPresented: $library.isReloading) { ReloadListView(library: library) }
         .sheet(isPresented: $library.showsOverview) { OverviewView(library: library) { model.info.show([$0]) } }
+        .sheet(isPresented: $library.showsUpgrades) { UpgradesView(library: library) }
     }
 
     private var header: some View {
@@ -62,33 +70,57 @@ struct LibraryView: View {
             } else if !library.rows.isEmpty {
                 Text(library.summary).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
             }
+            if !library.rows.isEmpty { LibrarySearch(library: library) }
             if let note = library.note { Text(note).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
     }
 
-    private var table: some View {
-        Table(library.shown, selection: $library.selection, sortOrder: $library.order) {
-            TableColumn("Name", value: \.order) { row in
-                HStack(spacing: 6) {
-                    icon(row).frame(width: 16)
-                    Text(row.name).foregroundStyle(row.file == nil ? .secondary : .primary).lineLimit(1).help(row.name)
-                }
+    @TableColumnBuilder<Library.Row, KeyPathComparator<Library.Row>>
+    private var columns: some TableColumnContent<Library.Row, KeyPathComparator<Library.Row>> {
+        TableColumn("Name", value: \.order) { row in
+            HStack(spacing: 6) {
+                icon(row).frame(width: 16)
+                Text(row.name).fontWeight(row.heading == nil ? .regular : .semibold).foregroundStyle(row.missing > 0 ? .secondary : .primary).lineLimit(1).help(row.name)
             }
-            .width(min: 180, ideal: 330)
-            TableColumn("Score", value: \.points) { row in Text(row.points < 0 ? "" : "\(row.points)").monospacedDigit() }.width(58)
-            TableColumn("Video", value: \.picture) { row in Text(row.picture).lineLimit(1).help(row.picture) }.width(min: 70, ideal: 140)
-            TableColumn("Sound", value: \.sound) { row in Text(row.sound).lineLimit(1).help(row.sound) }.width(min: 70, ideal: 150)
-            TableColumn("Apple", value: \.apple) { row in Text(row.apple).help("Plays on Apple devices") }.width(52)
-            TableColumn("Size", value: \.bytes) { row in Text(row.bytes > 0 ? FileReport.sizeText(row.bytes) : "").monospacedDigit() }.width(70)
-            TableColumn("Worth a Look", value: \.problemCount) { row in
-                Text(row.missing > 0 ? "Missing" : row.notes).foregroundStyle(.secondary).lineLimit(1).help(row.notes)
-            }
-            .width(min: 100, ideal: 220)
         }
-        .contextMenu(forSelectionType: Library.Row.ID.self) { ids in
-            let files = library.rows.filter { ids.contains($0.id) }.compactMap(\.file)
+        .width(min: 180, ideal: 330)
+        TableColumn("Score", value: \.points) { row in Text(row.points < 0 ? "" : "\(row.points)").monospacedDigit() }.width(58)
+        TableColumn("Video", value: \.picture) { row in Text(row.picture).lineLimit(1).help(row.picture) }.width(min: 70, ideal: 140)
+        TableColumn("Sound", value: \.sound) { row in Text(row.sound).lineLimit(1).help(row.sound) }.width(min: 70, ideal: 150)
+        TableColumn("Apple", value: \.apple) { row in Text(row.apple).help("Plays on Apple devices") }.width(52)
+        TableColumn("Size", value: \.bytes) { row in Text(row.bytes > 0 ? FileReport.sizeText(row.bytes) : "").monospacedDigit() }.width(70)
+        TableColumn("Worth a Look", value: \.problemCount) { row in
+            Text(row.missing > 0 ? "Missing" : row.notes).foregroundStyle(.secondary).lineLimit(1).help(row.notes)
+        }
+        .width(min: 100, ideal: 220)
+    }
+
+    @ViewBuilder private var table: some View {
+        if library.layout == .groups {
+            let tree = library.tree
+            withMenu(Table(of: Library.Row.self, selection: $library.selection, sortOrder: $library.order) { columns } rows: {
+                ForEach(tree) { group in
+                    DisclosureTableRow(group.row, isExpanded: isOpen(group)) {
+                        ForEach(group.branches) { branch in
+                            if branch.branches.isEmpty { TableRow(branch.row) } else {
+                                DisclosureTableRow(branch.row, isExpanded: isOpen(branch)) { ForEach(branch.branches) { TableRow($0.row) } }
+                            }
+                        }
+                    }
+                }
+            })
+        } else {
+            withMenu(Table(library.shown, selection: $library.selection, sortOrder: $library.order) { columns })
+        }
+    }
+    private func isOpen(_ branch: Library.Branch) -> Binding<Bool> { Binding { library.isOpen(branch.id) } set: { library.open(branch.id, $0) } }
+
+    private func withMenu(_ table: some View) -> some View {
+        table
+        .contextMenu(forSelectionType: Library.Row.ID.self) { chosen in
+            let ids = library.files(chosen), files = library.rows.filter { ids.contains($0.id) }.compactMap(\.file)
             if files.count == 1 { Button("Show Info") { model.info.show([files[0].url]) } }
             if let pair = library.toCompare(ids) { Button("Compare") { model.info.show(pair) } }
             if !files.isEmpty {
@@ -105,6 +137,7 @@ struct LibraryView: View {
                 Button("Full Check for Damage") { library.checkDamage(full: true, only: ids) }.disabled(library.step != nil)
             }
         } primaryAction: { ids in
+            if ids.count == 1, let id = ids.first, id.hasPrefix("group ") { return library.open(id, !library.isOpen(id)) }
             if let url = library.rows.first(where: { ids.contains($0.id) && $0.file != nil })?.file?.url { model.info.show([url]) }
         }
     }
@@ -146,7 +179,8 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private func icon(_ row: Library.Row) -> some View {
-        if row.missing > 0 { Image(systemName: "questionmark.square.dashed").foregroundStyle(Readable(color: .orange)).accessibilityLabel("Missing") }
+        if let heading = row.heading { Image(systemName: heading.isShow ? "tv" : "film").foregroundStyle(Readable(color: .secondary)).accessibilityHidden(true) }
+        else if row.missing > 0 { Image(systemName: "questionmark.square.dashed").foregroundStyle(Readable(color: .orange)).accessibilityLabel("Missing") }
         else if row.file?.error != nil { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Readable(color: .red)).accessibilityLabel("Can't be read") }
         else if row.file?.damage != nil { Image(systemName: "xmark.octagon.fill").foregroundStyle(Readable(color: .red)).accessibilityLabel("Damaged") }
         else if row.file?.report == nil { Image(systemName: "clock").foregroundStyle(Readable(color: .secondary)).accessibilityLabel("Not read yet") }
@@ -162,22 +196,24 @@ struct LibraryActions: View {
     let hasMKVTools: Bool
 
     var body: some View {
-        let episodes = library.withoutMP4(episodes: true).count, movies = library.withoutMP4(episodes: false).count
-        // The selected files, or all of them
-        let chosen = library.selection.count > 1 ? library.selection : nil, reloads = library.reloadable(chosen).count
+        let scope = library.scope, renamings = library.renamings(scope).count, copies = library.copies(scope).count
+        let episodes = library.withoutMP4(episodes: true, scope).count, movies = library.withoutMP4(episodes: false, scope).count, reloads = library.reloadable(scope).count
         Menu("Actions", systemImage: "ellipsis.circle") {
-            Button("Rename \(library.renamings.count) File\(library.renamings.count == 1 ? "" : "s") to Fit Their Details…") { library.isRenaming = true }.disabled(library.renamings.isEmpty)
+            Button("What Could Be Better…") { library.showsUpgrades = true }
+            Divider()
+            Text(library.scopeText)
+            Button("Rename \(renamings) File\(renamings == 1 ? "" : "s") to Fit Their Details…") { library.isRenaming = true }.disabled(renamings == 0)
             if !library.renamed.isEmpty { Button("Undo the Last Renaming") { library.undoRenaming() } }
-            Button("Reload Details of \(reloads) \(chosen == nil ? "" : "Selected ")File\(reloads == 1 ? "" : "s")…") { library.findDetails(chosen) }.disabled(reloads == 0)
+            Button("Reload Details of \(reloads) File\(reloads == 1 ? "" : "s")…") { library.findDetails(scope) }.disabled(reloads == 0)
             Divider()
             Button("Add \(episodes) Episode\(episodes == 1 ? "" : "s") without an MP4 to the Queue") { library.convert(episodes: true) }.disabled(episodes == 0)
             Button("Add \(movies) Movie\(movies == 1 ? "" : "s") without an MP4 to the Queue") { library.convert(episodes: false) }.disabled(movies == 0)
             Divider()
-            Button("Copy Details to \(library.copies.count) MKV\(library.copies.count == 1 ? "" : "s")…") { library.isCopying = true }.disabled(library.copies.isEmpty || !hasMKVTools)
+            Button("Copy Details to \(copies) MKV\(copies == 1 ? "" : "s")…") { library.isCopying = true }.disabled(copies == 0 || !hasMKVTools)
                 .help(hasMKVTools ? "Title, description, cover and so on, from the MP4s to their MKVs" : "Needs MKVToolNix, which can be installed in Terminal with “brew install mkvtoolnix”")
             Divider()
-            Button("Quick Check for Damage") { library.checkDamage(full: false) }
-            Button("Full Check for Damage (reads everything)") { library.checkDamage(full: true) }
+            Button("Quick Check for Damage") { library.checkDamage(full: false, only: scope) }
+            Button("Full Check for Damage (reads everything)") { library.checkDamage(full: true, only: scope) }
         }
         .help("Rename, convert or check the files of this list")
         .disabled(library.step != nil || library.rows.isEmpty)
@@ -190,11 +226,13 @@ struct RenameView: View {
     @State private var chosen: Set<URL> = []
     @Environment(\.dismiss) private var dismiss
 
+    private var renamings: [Renaming] { library.renamings(library.scope) }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Rename Files").font(.headline)
             Text("The new names come from the details inside the MP4s. Subtitles and pictures with the same name are renamed as well.").font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            List(library.renamings) { item in
+            List(renamings) { item in
                 Toggle(isOn: Binding { chosen.contains(item.id) } set: { on in if on { chosen.insert(item.id) } else { chosen.remove(item.id) } }) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(item.file.from.lastPathComponent).foregroundStyle(.secondary)
@@ -206,11 +244,11 @@ struct RenameView: View {
                 }
             }
             HStack {
-                Button(chosen.count == library.renamings.count ? "Select None" : "Select All") { chosen = chosen.count == library.renamings.count ? [] : Set(library.renamings.map(\.id)) }
+                Button(chosen.count == renamings.count ? "Select None" : "Select All") { chosen = chosen.count == renamings.count ? [] : Set(renamings.map(\.id)) }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Rename \(chosen.count) File\(chosen.count == 1 ? "" : "s")") {
-                    let items = library.renamings.filter { chosen.contains($0.id) }
+                    let items = renamings.filter { chosen.contains($0.id) }
                     dismiss()
                     library.rename(items)
                 }
@@ -219,7 +257,7 @@ struct RenameView: View {
         }
         .padding()
         .frame(width: 680, height: 460)
-        .onAppear { chosen = Set(library.renamings.filter { !$0.isUnsure }.map(\.id)) }
+        .onAppear { chosen = Set(renamings.filter { !$0.isUnsure }.map(\.id)) }
     }
 }
 
@@ -231,8 +269,10 @@ struct CopyDetailsView: View {
     @State private var addsChecksums = true
     @Environment(\.dismiss) private var dismiss
 
+    private var copies: [DetailsCopy] { library.copies(library.scope) }
+
     /// Without the switch, there is nothing to do for some
-    private var items: [DetailsCopy] { library.copies.filter { $0.isUseful(linksOrigin: linksOrigin, addsChecksums: addsChecksums) } }
+    private var items: [DetailsCopy] { copies.filter { $0.isUseful(linksOrigin: linksOrigin, addsChecksums: addsChecksums) } }
 
     private func what(_ item: DetailsCopy) -> String {
         let all = item.changes + (addsChecksums && item.needsChecksums ? ["Checksums"] : [])
@@ -255,13 +295,13 @@ struct CopyDetailsView: View {
                     .padding(.vertical, 3)
                 }
             }
-            if library.copies.contains(where: \.needsOrigin) {
+            if copies.contains(where: \.needsOrigin) {
                 Toggle(isOn: $linksOrigin) {
                     Text("Also store in the MP4s which MKV they belong to")
                     Text("The unique ID of the MKV shows later where an MP4 comes from, and finds the right MKV for a repair.")
                 }
             }
-            if library.copies.contains(where: \.needsChecksums) {
+            if copies.contains(where: \.needsChecksums) {
                 let bytes = selected.filter(\.needsChecksums).reduce(0) { $0 + $1.bytes }
                 Toggle(isOn: $addsChecksums) {
                     Text("Add checksums to MKVs that have none")
@@ -281,6 +321,6 @@ struct CopyDetailsView: View {
         }
         .padding()
         .frame(width: 680, height: 560)
-        .onAppear { chosen = Set(library.copies.filter { $0.warning == nil }.map(\.id)) }
+        .onAppear { chosen = Set(copies.filter { $0.warning == nil }.map(\.id)) }
     }
 }

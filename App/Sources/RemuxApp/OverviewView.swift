@@ -8,7 +8,7 @@ struct OverviewView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        let all = Library.overview(library.rows)
+        let all = library.overview
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
@@ -19,9 +19,9 @@ struct OverviewView: View {
                         tile("Average score", "\(all.score) of 100")
                     }
                     HStack(alignment: .top, spacing: 28) {
-                        shares("Resolution", all.resolutions, of: all.files)
-                        shares("HDR", all.ranges, of: all.files)
-                        shares("Best sound", all.sounds, of: all.files)
+                        shares("Resolution", all.resolutions, of: all.files) { $0.resolutions = [$1] }
+                        shares("HDR", all.ranges, of: all.files) { $0.ranges = [$1] }
+                        shares("Best sound", all.sounds, of: all.files) { $0.sounds = [$1] }
                     }
                     section("Space") {
                         let most = Double(all.groups.map(\.bytes).max() ?? 1)
@@ -37,7 +37,7 @@ struct OverviewView: View {
                             .font(.caption).foregroundStyle(.secondary)
                             ForEach(all.groups) { group in
                                 GridRow {
-                                    Text(group.name).lineLimit(1).truncationMode(.middle).frame(width: 210, alignment: .leading).help(group.name)
+                                    Button { show(group.search) } label: { Text(group.name).lineLimit(1).truncationMode(.middle) }.buttonStyle(.link).frame(width: 210, alignment: .leading).help("Show the files of \(group.name)")
                                     Bar(share: Double(group.bytes) / max(1, most))
                                     Text(FileReport.sizeText(group.bytes))
                                     Text("\(group.files)")
@@ -45,7 +45,6 @@ struct OverviewView: View {
                                     Text("\(group.score)")
                                 }
                                 .monospacedDigit()
-                                .accessibilityElement(children: .combine)
                             }
                         }
                     }
@@ -63,6 +62,10 @@ struct OverviewView: View {
                                     }
                                 }
                             }
+                            Button("What Could Be Better…") {
+                                dismiss()
+                                library.showsUpgrades = true
+                            }
                         }
                     }
                 }
@@ -72,13 +75,18 @@ struct OverviewView: View {
             }
             Divider()
             HStack {
-                Text("Tests and files that can't be read are not counted.").font(.caption).foregroundStyle(.secondary)
+                Text("Click a bar or a name to show its files. Tests and files that can't be read are not counted.").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
             }
             .padding()
         }
         .frame(width: 800, height: 640)
+    }
+
+    private func show(_ search: Library.Search) {
+        dismiss()
+        library.show(search)
     }
 
     static func hours(_ seconds: Double) -> String {
@@ -101,20 +109,26 @@ struct OverviewView: View {
         }
     }
 
-    private func shares(_ title: String, _ shares: [Library.Overview.Share], of all: Int) -> some View {
+    private func shares(_ title: String, _ shares: [Library.Overview.Share], of all: Int, _ choose: @escaping (inout Library.Search, String) -> Void) -> some View {
         section(title) {
             ForEach(shares) { share in
                 let part = Double(share.count) / Double(max(1, all))
-                VStack(alignment: .leading, spacing: 3) {
+                Button {
+                    var search = Library.Search()
+                    choose(&search, share.name)
+                    show(search)
+                } label: { VStack(alignment: .leading, spacing: 3) {
                     HStack {
-                        Text(share.name)
+                        Text(share.name).foregroundStyle(.link)
                         Spacer()
                         Text("\(share.count)").monospacedDigit()
                         Text(part.formatted(.percent.precision(.fractionLength(0)).locale(Locale(identifier: "en_US")))).monospacedDigit().foregroundStyle(.secondary).frame(width: 38, alignment: .trailing)
                     }
                     Bar(share: part)
                 }
-                .accessibilityElement(children: .combine)
+                .contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .help("Show these files")
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)

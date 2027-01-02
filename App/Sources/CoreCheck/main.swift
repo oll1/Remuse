@@ -24,8 +24,8 @@ try fm.createDirectory(at: dir, withIntermediateDirectories: true)
 defer { try? fm.removeItem(at: dir) }
 func file(_ name: String) -> URL { dir.appendingPathComponent(name) }
 
-// Only one part, while working on it: swift run CoreCheck details (or mkv, reload, earlier, repair, scenes, lists, update, editions)
-let parts: [(name: String, run: (URL) async throws -> Void)] = [("mkv", checkMKVs), ("details", checkMKVDetails), ("reload", checkReload), ("earlier", checkEarlier), ("repair", checkRepair), ("scenes", checkScenes), ("lists", checkLists), ("update", checkUpdate), ("editions", checkEditions)]
+// Only one part, while working on it: swift run CoreCheck details (or mkv, reload, earlier, repair, scenes, lists, update, editions, browse)
+let parts: [(name: String, run: (URL) async throws -> Void)] = [("mkv", checkMKVs), ("details", checkMKVDetails), ("reload", checkReload), ("earlier", checkEarlier), ("repair", checkRepair), ("scenes", checkScenes), ("lists", checkLists), ("update", checkUpdate), ("editions", checkEditions), ("browse", checkBrowse)]
 if case let chosen = parts.filter({ CommandLine.arguments.contains($0.name) }), !chosen.isEmpty {
     for part in chosen { try await part.run(file(part.name)) }
     print("\(failures) checks failed")
@@ -668,6 +668,7 @@ try await checkScenes(in: file("scenes"))
 try await checkLists(in: file("lists"))
 try await checkUpdate(in: file("update"))
 try await checkEditions(in: file("editions"))
+try await checkBrowse(in: file("browse"))
 try await checkMKVReader(source.url, "source of a conversion")
 
 // MARK: Installed programs

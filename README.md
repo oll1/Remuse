@@ -121,7 +121,11 @@ Numbers only say so much, so look for yourself. "Picture" shows the same moment 
 
 Drop in a folder to get all videos in one list, with score, sound and problems. Remuse finds missing episodes and copies, and can:
 
-- show what you have: how much is 4K or Dolby Vision, the space each series needs, and the lowest scores
+- search and filter, for example for 1080p movies with a score below 60, and work only on those
+- sort files into series and seasons, or show everything as covers
+- mark episodes that don't fit their season, such as one in 720p among 1080p
+- show what you have: how much is 4K or Dolby Vision, and the space each series needs. Click a bar to see its files
+- list films and seasons with a low score, as a shopping list for better versions
 - get missing details from TMDB for a whole season, with one list to confirm
 - rename MP4s to fit their details, with a preview and undo
 - add everything without an MP4 to the queue
@@ -131,7 +135,19 @@ Drop in a folder to get all videos in one list, with score, sound and problems. 
 You can also start from Finder: right-click videos or a folder and choose "Show Info in Remuse" or "Convert with Remuse".
 
 <p align="center">
-  <img src="docs/overview.png" width="640" alt="The Overview window: 59 files with 919 GB, bars for resolution, HDR and sound, the space each series needs in total and per hour, and a list of the lowest scores">
+  <img src="docs/covers.png" width="800" alt="A library as covers: eight films and series with small labels such as 4K, DV and Atmos. An orange label shows how many files are worth a look">
+  <br>
+  <em>All films and series at a glance. Orange labels show where something is missing or worth a look (example data).</em>
+</p>
+
+<p align="center">
+  <img src="docs/series.png" width="800" alt="One series with its two seasons and their episodes. In Season 01, episode 3 is marked because it is 720p and most of the season is 1080p, and episode 7 is missing">
+  <br>
+  <em>Series and seasons with their score and size. Episodes that don't fit the rest of their season are marked (example data).</em>
+</p>
+
+<p align="center">
+  <img src="docs/overview.png" width="640" alt="The Overview window: 25 files with 376 GB, bars for resolution, HDR and sound, the space each series needs in total and per hour, and a list of the lowest scores">
   <br>
   <em>The overview shows what you have, what needs the most space, and where a better version would help most (example data).</em>
 </p>

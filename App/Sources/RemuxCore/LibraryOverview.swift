@@ -11,6 +11,12 @@ extension Library {
         public struct Group: Sendable, Identifiable {
             public let id: String, name: String
             public let files: Int, bytes: Int64, duration: Double, score: Int
+            /// To show only these files
+            public var search: Search {
+                var s = Search()
+                if id.isEmpty { s.isShow = false } else { s.group = .init(key: id, season: nil, name: name) }
+                return s
+            }
         }
         public let files: Int, bytes: Int64, duration: Double
         /// Average of all files

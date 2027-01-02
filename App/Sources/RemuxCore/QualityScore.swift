@@ -43,7 +43,7 @@ extension FileReport {
         let main = audio.filter { !$0.isSigns }, english = main.filter { $0.language == "English" }
         return english.isEmpty ? main : english
     }
-    private var bestAudio: Track? { mainAudio.max { Self.points($0) < Self.points($1) } }
+    var bestAudio: Track? { mainAudio.max { Self.points($0) < Self.points($1) } }
 
     private static func isLossless(_ track: Track) -> Bool { ["truehd", "mlp", "flac", "alac"].contains(track.codec) || track.codec.hasPrefix("pcm_") || track.profile.contains("HD MA") }
     static func points(_ track: Track) -> Double {
