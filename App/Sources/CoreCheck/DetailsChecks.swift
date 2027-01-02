@@ -31,6 +31,22 @@ func checkMKVDetails(in folder: URL) async throws {
         return String(decoding: try Data(contentsOf: file), as: UTF8.self)
     }
 
+    // Like an app opened in Finder, which has no language settings
+    let locale = ["LANG", "LC_ALL", "LC_CTYPE"].map { ($0, ProcessInfo.processInfo.environment[$0]) }
+    for (name, _) in locale { unsetenv(name) }
+    let accents = folder.appendingPathComponent("Accents.mkv"), accentsInName = folder.appendingPathComponent("Café – Ü.mkv")
+    for file in [accents, accentsInName] {
+        _ = try await ProcessRunner.output(ffmpeg, ["-v", "error", "-y", "-i", mkv.path, "-map", "0", "-c", "copy", "-metadata:s:a:0", "title=Français 5.1", file.path])
+        var film = JobSettings()
+        (film.kind, film.title, film.year, film.description) = (.movie, "Amélie – Ü", "2001", "Où est-elle ?")
+        do {
+            try await MKVDetails.write(film, poster: jpg, to: file)
+            let info = try await MediaInfo.read(file), cover = try await Poster.inside(file)
+            check("details: accents without language settings", info.title == "Amélie – Ü (2001)" && info.tags["SUMMARY"] == film.description && info.audio[0].title == "Français 5.1" && cover == jpg, "\(info.title) \(info.tags)")
+        } catch { check("details: accents without language settings", false, "\(file.lastPathComponent): \(error.localizedDescription)") }
+    }
+    for (name, value) in locale { if let value { setenv(name, value, 1) } }
+
     var s = JobSettings.suggested(for: before)
     check("details: other tags of an MKV don't replace its name", Metadata.known(before).settings.episodeTitle == "" && s.series == "Show (2011)" && s.episode == 4)
     (s.episodeTitle, s.genre, s.date, s.network) = ("Fog & \"Signal\"", "Drama", "2019-05-05", "HBO")

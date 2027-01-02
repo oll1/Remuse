@@ -97,12 +97,21 @@ enum ProcessRunner {
         try result.get()
     }
 
+    /// Apps do not get the language settings of the terminal. Without UTF-8, MKVToolNix cuts off names, paths and its own output at the first "é" or "–".
+    private static var environment: [String: String] {
+        var all = ProcessInfo.processInfo.environment
+        all["LC_ALL"] = nil  // would win over the next one
+        all["LC_CTYPE"] = "UTF-8"
+        return all
+    }
+
     private static func runBlocking(
         _ tool: URL, _ arguments: [String], _ handle: Handle, _ patience: Double?, _ onLine: @Sendable (String) -> Void
     ) throws {
         let process = Process(), output = Pipe(), errors = Pipe(), errorText = ErrorText()
         process.executableURL = tool
         process.arguments = arguments
+        process.environment = environment
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output
         process.standardError = errors
