@@ -83,12 +83,15 @@ fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$work/app/RemuxApp" "$work/app/PgsToSrt" "$app/Contents/MacOS/"
 # Converts Dolby Vision. MIT license, so it may be included.
-dovi=.build/dovi_tool-2.3.5
+# make-installer.sh reads the version here and tells when there is a newer one. Run the checks after changing it.
+dovi_version=2.3.5
+dovi_checksum=e001e9b9be079687edd29f069e10d3ad2018b9e94918832ba3f0dc9c8cea6dd6  # of the zip file
+dovi=.build/dovi_tool-$dovi_version
 if [ ! -x "$dovi/dovi_tool" ]; then
     mkdir -p "$dovi"
-    curl -fsSL -o "$dovi/tool.zip" https://github.com/quietvoid/dovi_tool/releases/download/2.3.5/dovi_tool-2.3.5-universal-macOS.zip
-    curl -fsSL -o "$dovi/LICENSE" https://raw.githubusercontent.com/quietvoid/dovi_tool/2.3.5/LICENSE
-    echo "e001e9b9be079687edd29f069e10d3ad2018b9e94918832ba3f0dc9c8cea6dd6  $dovi/tool.zip" | shasum -a 256 -c - >/dev/null
+    curl -fsSL -o "$dovi/tool.zip" https://github.com/quietvoid/dovi_tool/releases/download/$dovi_version/dovi_tool-$dovi_version-universal-macOS.zip
+    curl -fsSL -o "$dovi/LICENSE" https://raw.githubusercontent.com/quietvoid/dovi_tool/$dovi_version/LICENSE
+    echo "$dovi_checksum  $dovi/tool.zip" | shasum -a 256 -c - >/dev/null
     unzip -qo "$dovi/tool.zip" -d "$dovi"
 fi
 cp "$dovi/dovi_tool" "$app/Contents/MacOS/"

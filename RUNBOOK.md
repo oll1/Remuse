@@ -210,6 +210,13 @@ The app in `App/build` is for trying things out. It has no entries in Finder's r
 
 **Releases.** `make-installer.sh` also uploads the installer to the [releases on GitHub](https://github.com/oll1/Remuse/releases). All changes must be committed and pushed first, otherwise it only builds the disk image and says why it wasn't published. It needs the GitHub command line tool, logged in with `gh auth login`. `build.sh` alone publishes nothing.
 
+**Included dovi_tool.** `make-installer.sh` asks GitHub for the latest version and says when it is newer than the included one. It still makes the release. To update it:
+
+1. In `App/build.sh`, change `dovi_version` and `dovi_checksum`. The checksum (SHA-256) is next to `dovi_tool-…-universal-macOS.zip` on the [releases page](https://github.com/quietvoid/dovi_tool/releases).
+2. Run `./App/build.sh`. It stops if the download doesn't match the checksum.
+3. Run `CoreCheck` and convert a Dolby Vision file. A new version may write the data differently.
+4. Commit, push and make the release.
+
 ## Set up on a new Mac
 
 1. Install the [requirements](README.md#download).
@@ -306,6 +313,7 @@ Check what is listed before deleting it.
 | Without "Keep Dolby Vision", Dolby Vision is saved as its normal picture, usually HDR10. Profile 5 is always skipped | On a disc (profile 7), Dolby Vision lies on top of a full HDR10 picture. Apple devices don't support profile 7. ffmpeg writes no Dolby Vision mark into the MP4, so players use the HDR10 picture. Profile 5 has no such picture |
 | Sizes of the audio formats are shown before converting | The size of ALAC depends on the sound, so 30 pieces of 2 seconds are encoded when a file is shown. With a 64-minute episode the estimate was 0.5 % off after 1.4 seconds. ALAC 5.1 (1.7 GB) was bigger than the original Atmos 7.1 track (1.5 GB) |
 | "Keep Dolby Vision" turns profile 7 into 8.1, on by default | Uses the bundled `dovi_tool` (MIT license, about 6 MB). ffmpeg writes the MP4 without the second picture layer, then the Dolby data of each frame is replaced in place. Converting the raw video as a whole lost the frame order and the Dolby Vision mark. The HDR10 picture stays bit-identical. The second layer is lost, so the original is never removed automatically |
+| A new `dovi_tool` is never included automatically, `make-installer.sh` only tells about it | It may write Dolby Vision data differently, so it has to be tried first |
 | A newer `dovi_tool` from Homebrew is used instead of the included one | Fixes arrive without a new Remuse. When the newer one fails or answers in an unknown way, the included one does the work, and the newer one is left out until it changes or Remuse is started again. Settings > Programs shows which one is used |
 | FEL or MEL is read from one second in five places | Takes less than a second. If any place has FEL, the whole disc counts as FEL. Without the second layer, an MP4 can be as small as the MKV although it has an extra ALAC track: in one episode the FEL layer took 1,330 MB and ALAC 1,332 MB |
 | Files with frames that lack Dolby data are refused | Apple's decoder stops there. Happens in cut videos, not on complete discs |

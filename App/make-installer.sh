@@ -20,6 +20,20 @@ fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+
+# Only a note: a new dovi_tool has to be checked before it is included
+dovi_note() {
+    included=$(sed -n 's/^dovi_version=//p' build.sh)
+    if ! curl -fsSL --max-time 20 -o "$work/dovi.json" https://api.github.com/repos/quietvoid/dovi_tool/releases/latest 2>/dev/null ||
+        ! latest=$(plutil -extract tag_name raw -o - "$work/dovi.json" 2>/dev/null); then
+        echo "Could not check for a new dovi_tool. This release includes $included."
+    elif [ "$latest" != "$included" ] && [ "$(printf '%s\n' "$included" "$latest" | sort -V | tail -1)" = "$latest" ]; then
+        echo "dovi_tool $latest is available, this release includes $included. To update it, see \"Included dovi_tool\" in RUNBOOK.md."
+    fi
+}
+dovi=$(dovi_note)
+if [ -n "$dovi" ]; then echo "$dovi" >&2; fi
+
 mkdir "$work/Remuse"
 ./build.sh --installer "$work/Remuse"
 app=$work/Remuse/Remuse.app
@@ -69,6 +83,8 @@ case $version in
     *."$(git rev-parse --short=7 "$commit")") ;;
     *) problem=${problem:-"the code changed while building"} ;;
 esac
+# Again, because the first one is far up by now
+if [ -n "$dovi" ]; then echo "$dovi" >&2; fi
 if [ -n "$problem" ]; then
     echo "NOT published on GitHub: $problem." >&2
     exit 2
