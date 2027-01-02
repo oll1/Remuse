@@ -24,6 +24,9 @@ enum Preferences {
     static let checksForUpdatesKey = "checksForUpdates"
     static var checksForUpdates: Bool { UserDefaults.standard.object(forKey: checksForUpdatesKey) as? Bool ?? true }
 
+    static let showsMissingProgramsKey = "showsMissingPrograms"
+    static var showsMissingPrograms: Bool { UserDefaults.standard.object(forKey: showsMissingProgramsKey) as? Bool ?? true }
+
     static let removeOriginalKey = "removeOriginal"
     static var removeOriginal: Bool { UserDefaults.standard.bool(forKey: removeOriginalKey) }
 

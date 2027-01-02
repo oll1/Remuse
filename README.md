@@ -10,7 +10,7 @@ Remuse is a Mac app that turns Blu-rays, 4K discs and MKV remuxes into MP4 files
 
 ## Download
 
-Get `Remuse.dmg` from the [latest release](https://github.com/oll1/Remuse/releases/latest) and drag Remuse to Applications. Later, Remuse tells you about new versions and downloads them with one click. You need:
+Get `Remuse.dmg` from the [latest release](https://github.com/oll1/Remuse/releases/latest) and drag Remuse to Applications. Later, Remuse tells you about new versions and downloads them with one click. It also shows at the start which of the programs below are missing and how to install them. You need:
 
 - macOS 14 or later, Apple silicon or Intel
 - ffmpeg: `brew install ffmpeg`

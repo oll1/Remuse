@@ -165,7 +165,7 @@ For all other files, the first check only remembers them. From then on, a file w
 
 ## Use Remuse from Finder and Shortcuts
 
-**Finder:** right-click one or more videos or a folder and choose **Convert with Remuse** or **Show Info in Remuse**, usually under Services. Converting only adds the files to the queue, so check them there and press Start. One or two files open in the Info view, more of them or a folder as a list. If the entries are missing, open Remuse once, then look in System Settings > Keyboard > Keyboard Shortcuts > Services > Files and Folders. A keyboard shortcut can be set there as well.
+**Finder:** right-click one or more videos or a folder and choose **Convert with Remuse** or **Show Info in Remuse**, usually under Services. Converting only adds the files to the queue, so check them there and press Start. One or two files open in the Info view, more of them or a folder as a list. The entries, "Open With" and the links below always open the Remuse in Applications, never a copy from `App/build`. If they are missing, install the latest release, open it once, then look in System Settings > Keyboard > Keyboard Shortcuts > Services > Files and Folders. A keyboard shortcut can be set there as well.
 
 **Shortcuts:** there are no Remuse actions, but links that the action "Open URLs" can open:
 
@@ -198,11 +198,13 @@ open App/build/Remuse.app
 
 After a change, commit and push to `main`.
 
+The app in `App/build` is for trying things out. It has no entries in Finder's right-click menu and doesn't open `remuse://` links, so it never takes them from the Remuse in Applications. Only the app in the installer has them. Copying `App/build/Remuse.app` to Applications therefore removes them.
+
 **Version.** Each build is numbered year.month.commit, for example 2026.12.54f89d4. It is shown under Remuse > About Remuse. A "+" at the end means that the build contains changes that are not committed, so commit before building the version you want to use.
 
-**Signed app for all Macs.** On the Mac with the Developer ID certificate, `build.sh` signs the app and builds it for Apple silicon and Intel. It needs the profile as `~/Apple-Dev/Remuse*.provisionprofile`, or set `REMUSE_PROFILE`. Install that app on the other Macs instead of building there: an app built without the certificate can't read the shared TMDB key. Certificate, private key and profile don't belong in the repository.
+**Signed app for all Macs.** On the Mac with the Developer ID certificate, `build.sh` signs the app and builds it for Apple silicon and Intel. It needs the profile as `~/Apple-Dev/Remuse*.provisionprofile`, or set `REMUSE_PROFILE`. Use the installer (below) for the other Macs instead of building there: an app built without the certificate can't read the shared TMDB key. Certificate, private key and profile don't belong in the repository.
 
-**Installer for the other Macs.** `./App/make-installer.sh` builds the app and puts it into `App/build/Remuse.dmg`. Open it on the other Mac, drag Remuse to Applications, and install ffmpeg there with `brew install ffmpeg`. Apple has to check the disk image, otherwise macOS blocks it. That needs a login, saved once with `xcrun notarytool store-credentials remuse --team-id <team ID>` and an app-specific password from account.apple.com. For an update, quit Remuse and replace the app in the same way.
+**Installer for the other Macs.** `./App/make-installer.sh` builds the app and puts it into `App/build/Remuse.dmg`. The app in `App/build` is not updated by this. Open it on the other Mac, drag Remuse to Applications, and install ffmpeg there with `brew install ffmpeg`. Apple has to check the disk image, otherwise macOS blocks it. That needs a login, saved once with `xcrun notarytool store-credentials remuse --team-id <team ID>` and an app-specific password from account.apple.com. For an update, quit Remuse and replace the app in the same way.
 
 **New versions.** Remuse asks GitHub for the latest release when it starts, and once a day while it stays open. A notice at the bottom of the window tells about a newer one. **Download and Open** gets the disk image, compares it with the checksum from GitHub and opens it in Finder. Then quit Remuse, drag the new version to Applications and choose Replace. Nothing is downloaded without a click. The settings show the result too and can turn this off. The disk image is kept in `~/Library/Caches` and deleted when Remuse starts the next time.
 
@@ -260,6 +262,7 @@ Check what is listed before deleting it.
 **Programs**
 
 - The settings show the version and location of ffmpeg and MakeMKV. They are checked at the start and whenever the app comes to the front.
+- When ffmpeg, MakeMKV or MKVToolNix is missing or doesn't start, a message at the start shows how to install it, with the command to copy. A switch in the message turns this off. Remuse > **Install Missing Programs…** shows it again at any time. While ffmpeg is missing, a notice also stays at the bottom of the window.
 - *"ffmpeg does not start":* usually after a Homebrew update. Run `brew reinstall ffmpeg`.
 
 **Discs**
@@ -390,6 +393,8 @@ Check what is listed before deleting it.
 |---|---|
 | Convert, Rip and Info are separate views, Convert comes first | The disc is only read when the Rip view is open. A read or rip that was started goes on when you switch back |
 | ffmpeg and MakeMKV are not included in the app | MakeMKV is proprietary and needs its own updates and key. ffmpeg stays current with Homebrew. Including ffmpeg only makes sense if others should use the app without Homebrew |
+| Only the app from the installer has Finder's menu entries and links | macOS picks one copy when several have them, and it picked the one in `App/build`. All copies keep the same ID, because settings and the TMDB key belong to it |
+| The message about missing programs also lists the optional ones | Otherwise people only find out in the middle of a rip that MakeMKV or MKVToolNix is needed. It gives the command but doesn't run it, because Homebrew may ask for a password |
 | Touch Bar only while the app is in front | macOS has no official way to show it over other apps |
 | The queue is not kept after quitting | Not needed |
 | The window has no title | Like most Mac apps. The name is still in the menu bar and the Window menu |

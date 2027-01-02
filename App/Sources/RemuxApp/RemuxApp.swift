@@ -11,6 +11,9 @@ struct RemuxApp: App {
         }
         .defaultSize(width: 960, height: 640)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Install Missing Programs…") { delegate.showInstallHelp() }
+            }
             CommandGroup(replacing: .newItem) {
                 Button("Add Files…") {
                     if delegate.model.tab == .info { return delegate.model.info.choose() }
@@ -50,8 +53,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         touchBar = bar
         NSApp.touchBar = bar.makeTouchBar()
         dockIcon = DockIcon(model: model)
-        // "Convert with Remuse" and "Show Info in Remuse" in Finder
-        NSApp.servicesProvider = self
+        // "Convert with Remuse" and "Show Info in Remuse" in Finder. Only the app from the installer has them, see build.sh.
+        if Bundle.main.object(forInfoDictionaryKey: "NSServices") != nil { NSApp.servicesProvider = self }
+    }
+
+    func showInstallHelp() {
+        model.tools.check()
+        guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true }) else { return }
+        window.deminiaturize(nil)
+        window.makeKeyAndOrderFront(nil)
+        // Another sheet has to be closed first
+        if window.attachedSheet == nil { model.tools.showsHelp = true } else if !model.tools.showsHelp { NSSound.beep() }
     }
 
     /// Something may have been installed in the meantime

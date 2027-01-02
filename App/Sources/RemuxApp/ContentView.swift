@@ -32,6 +32,7 @@ struct ContentView: View {
             }
         }
         .modifier(HiddenTitle())
+        .sheet(isPresented: Bindable(model.tools).showsHelp) { InstallView(tools: model.tools) }
         .frame(minWidth: 760, minHeight: 480)
     }
 }

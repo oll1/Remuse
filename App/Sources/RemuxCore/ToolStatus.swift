@@ -9,6 +9,29 @@ public struct ToolStatus: Sendable, Equatable {
 
     public var works: Bool { if case .found = state { true } else { false } }
 
+    /// Its name in Homebrew. Nil when it can't be installed from there.
+    var formula: String? {
+        // Homebrew links to …/Cellar/<name>/<version>/…, which may be another edition such as ffmpeg-full
+        if case .broken = state {
+            let folders = URL(fileURLWithPath: path).resolvingSymlinksInPath().pathComponents
+            if let i = folders.firstIndex(of: "Cellar"), i + 1 < folders.count { return folders[i + 1] }
+        }
+        return switch name {
+        case "ffmpeg", "ffprobe": "ffmpeg"
+        case "MKVToolNix": "mkvtoolnix"
+        default: nil
+        }
+    }
+
+    /// What to enter in Terminal so that all of them work, empty when Homebrew can't help or nothing is wrong
+    public static func commands(for programs: [ToolStatus]) -> [String] {
+        func names(_ isBroken: Bool) -> [String] {
+            programs.filter { !$0.works && ($0.state != .missing) == isBroken }.compactMap(\.formula)
+        }
+        return [("install", names(false)), ("reinstall", names(true))].filter { !$0.1.isEmpty }.map { "brew \($0.0) \($0.1.joined(separator: " "))" }
+    }
+    public static var hasHomebrew: Bool { (try? Tools.locate("brew")) != nil }
+
     /// ffmpeg and ffprobe come together, so the first one with a problem counts
     public static func ffmpeg() async -> ToolStatus { await ffmpeg { try? Tools.locate($0) } }
 

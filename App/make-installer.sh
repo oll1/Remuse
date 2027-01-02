@@ -18,8 +18,11 @@ elif [ "$commit" != "$(git rev-parse origin/main)" ]; then problem="main is not 
 elif [ -n "$(git tag --points-at HEAD)" ]; then problem="this commit is already released as $(git tag --points-at HEAD)"
 fi
 
-./build.sh
-app=build/Remuse.app
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/Remuse"
+./build.sh --installer "$work/Remuse"
+app=$work/Remuse/Remuse.app
 dmg=build/Remuse.dmg
 team=$(codesign -dvv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')
 if [ "$team" = "not set" ]; then
@@ -27,10 +30,12 @@ if [ "$team" = "not set" ]; then
     exit 1
 fi
 
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-mkdir "$work/Remuse"
-ditto "$app" "$work/Remuse/Remuse.app"
+mkdir -p build
+# Builds from before January 2027 still have Finder's menu entries, which are only for the app in Applications
+if plutil -extract NSServices xml1 -o /dev/null build/Remuse.app/Contents/Info.plist 2>/dev/null; then
+    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$PWD/build/Remuse.app" || true
+    rm -rf build/Remuse.app
+fi
 ln -s /Applications "$work/Remuse/Applications"
 rm -f "$dmg"
 hdiutil create -quiet -volname Remuse -srcfolder "$work/Remuse" -format UDZO -o "$dmg"

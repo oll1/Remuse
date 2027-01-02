@@ -1,9 +1,13 @@
 #!/bin/sh
 # Builds Remuse.app into App/build. Usage: ./build.sh
+# This copy is for trying things out: Finder's menus and remuse:// links only open the app from the installer.
+# make-installer.sh uses ./build.sh --installer <folder>, which builds the app with them into that folder.
 # With a Developer ID profile, the app is signed for all Macs, runs on Apple silicon and Intel, and shares the TMDB key
 # through iCloud Keychain. The profile is ~/Apple-Dev/Remuse*.provisionprofile, or set REMUSE_PROFILE.
 set -e
 cd "$(dirname "$0")"
+installer=
+if [ "$1" = --installer ]; then installer=${2:?"The folder is missing"}; fi
 # In the macOS 27 SDK, @State is a macro. Its plugin was missing in the command line tools 27.2,
 # so use the newest SDK without that macro. Set SDKROOT to choose an SDK yourself.
 tools=$(xcode-select -p)
@@ -42,7 +46,7 @@ if [ -n "$profile" ]; then
 fi
 
 # Put together in the work folder. Finder and the Dock would remember an app without an icon if they saw it half finished.
-final=build/Remuse.app
+final=${installer:-build}/Remuse.app
 app=$work/Remuse.app
 build() {  # Builds into a folder of its own and copies the programs to $work/<name>
     name=$1; shift
@@ -91,6 +95,10 @@ cp "$dovi/dovi_tool" "$app/Contents/MacOS/"
 cp "$dovi/LICENSE" "$app/Contents/Resources/dovi_tool-LICENSE.txt"
 cp Sources/CXXHash/LICENSE "$app/Contents/Resources/xxHash-LICENSE.txt"
 cp Info.plist "$app/Contents/Info.plist"
+if [ -z "$installer" ]; then
+    # Otherwise macOS may choose this copy instead of the one in Applications
+    for key in NSServices CFBundleURLTypes CFBundleDocumentTypes; do plutil -remove $key "$app/Contents/Info.plist"; done
+fi
 # Version: year.month.commit, for example 2026.12.54f89d4. A "+" at the end means changes that are not committed yet.
 # The build number counts the commits. Without Git, the numbers in Info.plist stay.
 if commit=$(git rev-parse --short=7 HEAD 2>/dev/null); then
@@ -125,10 +133,12 @@ else
     codesign --force --sign - "$app"
 fi
 codesign --verify --deep --strict "$app"
-mkdir -p build
+mkdir -p "$(dirname "$final")"
 rm -rf "$final"
 mv "$app" "$final"
+if [ -n "$installer" ]; then echo "Built: $final"; exit; fi
 # Makes macOS read the icon again
 touch "$final"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$final" || true
+/System/Library/CoreServices/pbs -update || true  # Finder's menus
 echo "Built: $PWD/$final"
