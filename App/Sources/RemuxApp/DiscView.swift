@@ -126,23 +126,11 @@ struct DiscView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Section("Output") {
+            Section {
                 Toggle(isOn: $disc.converts) {
                     Text("Convert to MP4 after ripping")
                     Text(disc.converts ? "The MKVs are kept too." : "Only the MKVs are saved, with the original audio.")
                 }
-                let hasTool = model.tools.mkvToolNix?.works == true
-                Toggle(isOn: Binding { disc.addsDetails && hasTool } set: { disc.addsDetails = $0 }) {
-                    Text("Add details to the MKVs")
-                    Text(!hasTool ? "Needs MKVToolNix. Install it in Terminal with: brew install mkvtoolnix"
-                        : "Title, description, date and genre from TMDB" + (model.addsPoster ? ", and the poster." : ". Also the poster, if “Add the poster” is turned on in the Convert view."))
-                }
-                .disabled(!hasTool)
-                Toggle(isOn: Binding { disc.addsChecksums && hasTool } set: { disc.addsChecksums = $0 }) {
-                    Text("Add checksums to the MKVs")
-                    Text(hasTool ? "Later, they show whether picture or sound was damaged on the drive. Each file is read once more after ripping." : "Needs MKVToolNix. Install it in Terminal with: brew install mkvtoolnix")
-                }
-                .disabled(!hasTool)
                 let folder = disc.folder.path(percentEncoded: false)
                 LabeledContent("Folder for the MKVs") {
                     HStack {
@@ -152,6 +140,21 @@ struct DiscView: View {
                 }
                 if disc.kind == .tvShow {
                     Toggle("Sort into series and season folders", isOn: Binding { model.useSeasonFolders } set: { model.useSeasonFolders = $0 })
+                }
+                if model.tools.mkvToolNix?.works == false {
+                    LabeledContent {
+                        Button("How to Install…") { model.tools.showsHelp = true }
+                    } label: {
+                        Label("MKVToolNix is missing", systemImage: "exclamationmark.triangle.fill").foregroundStyle(Readable(color: .orange))
+                        Text("Without it, the MKVs get no details and no checksums.")
+                    }
+                }
+            } header: {
+                Text("Output")
+            } footer: {
+                if model.tools.mkvToolNix?.works == true {
+                    Text("Each MKV gets its details from TMDB\(model.addsPoster ? " with the poster" : ""), and checksums that show later whether it was damaged on the drive. For the checksums, it is read once more after ripping.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
         }

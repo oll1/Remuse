@@ -33,10 +33,6 @@ final class DiscModel {
     private(set) var folder = Preferences.ripFolder(for: .tvShow)
     var converts = Preferences.convertsRips(of: .tvShow) { didSet { Preferences.setConvertsRips(converts, of: kind) } }
 
-    /// Stored in the MKV after ripping, for all discs
-    var addsDetails = Preferences.addsDetailsToRips { didSet { Preferences.addsDetailsToRips = addsDetails } }
-    var addsChecksums = Preferences.addsChecksumsToRips { didSet { Preferences.addsChecksumsToRips = addsChecksums } }
-
     /// Ripped besides English, for all discs that have them
     var languages = Preferences.ripLanguages { didSet { Preferences.ripLanguages = languages } }
 
@@ -321,9 +317,11 @@ final class DiscModel {
                         let rip = try await MakeMKV().rip(title, of: disc, in: drive, to: target, languages: languages) { progress in
                             Task { @MainActor in if self.rips[title.id] == .running { self.progress = progress } }
                         }
-                        if addsDetails, queue?.tools.mkvToolNix?.works == true, rip.isComplete { await addDetails(rip.file, settings) }
-                        // Before converting, so that the MP4 can remember the ID of the MKV
-                        if addsChecksums, queue?.tools.mkvToolNix?.works == true, rip.isComplete { await addChecksums(rip.file, title.id) }
+                        if queue?.tools.mkvToolNix?.works == true, rip.isComplete {
+                            await addDetails(rip.file, settings)
+                            // Before converting, so that the MP4 can remember the ID of the MKV
+                            await addChecksums(rip.file, title.id)
+                        }
                         rips[title.id] = .done(rip)
                         // An incomplete file is not worth converting
                         if converts, rip.isComplete { queue?.addRipped(rip.file, settings, tmdbID: tmdbID, languages: languages) }

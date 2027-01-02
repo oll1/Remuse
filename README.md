@@ -65,7 +65,7 @@ Drop in MKV files or a folder, check the title and tracks, and press Start.
 - **Audio** is converted to ALAC (lossless, up to 5.1) or E-AC-3. The best English track is chosen, and more languages can be added. The original TrueHD or Atmos track can be kept as well.
 - **Subtitles** in English are included. The picture subtitles of Blu-rays become text, using the text recognition built into macOS.
 - **Details** are added: titles, description, date, genre, network, chapters and the HD/4K flag, and optionally the poster.
-- **MKVs get the same details**, right after ripping or copied from a finished MP4 in the Info view, with the cover. Picture and sound are not changed. When such an MKV is converted later, its details are used.
+- **MKVs get the same details** and checksums right after ripping. Older MKVs can get them from a finished MP4 in the Info view, with the cover. Picture and sound are not changed. When such an MKV is converted later, its details are used.
 - **Every MP4 is compared with the original.** "Bit-identical" means that video and audio are exactly the same. See [Find damage years later](#find-damage-years-later).
 
 ### What saves you work
