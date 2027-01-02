@@ -12,6 +12,8 @@ final class ToolsModel {
     /// Optional, for checksums and details in MKVs
     private(set) var mkvToolNix: ToolStatus?
     private(set) var doviTool: ToolStatus?
+    /// Also when the included one is used because it is not older
+    private(set) var hasDoviToolInstalled = false
     private(set) var isChecking = false
     private(set) var hasHomebrew = ToolStatus.hasHomebrew
     /// How to install what is missing
@@ -32,6 +34,7 @@ final class ToolsModel {
             mkvToolNix = await .mkvToolNix()
             doviTool = await .doviTool()
             hasHomebrew = ToolStatus.hasHomebrew
+            hasDoviToolInstalled = (try? Tools.locate("dovi_tool")) != nil
             isChecking = false
             if !wasChecked, !missing.isEmpty, Preferences.showsMissingPrograms { showsHelp = true }
             wasChecked = true
@@ -74,16 +77,21 @@ struct InstallView: View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(tools.missing.isEmpty ? "All programs are installed" : tools.missing.contains { $0.state == .missing } ? "Some programs are missing" : "Some programs don't start").font(.title2.bold())
-                Text("Remuse uses these programs, which are not included.").foregroundStyle(.secondary)
+                Text("Remuse uses these programs. Only dovi_tool is included.").foregroundStyle(.secondary)
             }
             row(tools.ffmpeg, "ffmpeg", "Needed to read and convert videos.")
             row(tools.makeMKV, "MakeMKV", "Only needed to rip discs.")
             row(tools.mkvToolNix, "MKVToolNix", "Only needed to add details and checksums to MKVs.")
+            row(tools.doviTool, "dovi_tool", tools.doviTool?.isIncluded == false ? "Converts Dolby Vision." : "Converts Dolby Vision. Already included in Remuse.")
             if !tools.missing.isEmpty {
                 Divider()
                 let commands = ToolStatus.commands(for: tools.missing)
                 if !commands.isEmpty { terminal(commands.joined(separator: "\n")) }
                 if !tools.makeMKV.works { makeMKV }
+            }
+            if !tools.hasDoviToolInstalled {
+                Divider()
+                doviTool
             }
             Divider()
             HStack {
@@ -121,26 +129,44 @@ struct InstallView: View {
     private func terminal(_ command: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Install with Homebrew").font(.headline)
-            if !tools.hasHomebrew {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("Homebrew is missing too. Install it first, as described on its website.").fixedSize(horizontal: false, vertical: true)
-                    Spacer()
-                    Link("Get Homebrew", destination: URL(string: "https://brew.sh")!)
-                }
-            }
+            if !tools.hasHomebrew { homebrew("Homebrew is missing too. Install it first, as described on its website.") }
             Text("Copy this, paste it into Terminal and press Return:").foregroundStyle(.secondary)
-            HStack {
-                Text(command).font(.body.monospaced()).textSelection(.enabled)
-                Spacer()
-                Button("Copy") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(command, forType: .string)
-                }
-                Button("Open Terminal") { NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")) }
-            }
-            .padding(10)
-            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+            box(command)
         }
+    }
+
+    /// Not a part of the command above, because nothing is missing without it
+    private var doviTool: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Optional: dovi_tool from Homebrew").font(.headline)
+            Text("You get new versions without waiting for a new Remuse. It is only used when it is newer than the included one.")
+                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            // Already said above when something else is missing
+            if !tools.hasHomebrew, ToolStatus.commands(for: tools.missing).isEmpty { homebrew("This needs Homebrew.") }
+            box("brew install dovi_tool")
+        }
+    }
+
+    private func homebrew(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(text).fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            Link("Get Homebrew", destination: URL(string: "https://brew.sh")!)
+        }
+    }
+
+    private func box(_ command: String) -> some View {
+        HStack {
+            Text(command).font(.body.monospaced()).textSelection(.enabled)
+            Spacer()
+            Button("Copy") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(command, forType: .string)
+            }
+            Button("Open Terminal") { NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")) }
+        }
+        .padding(10)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private var makeMKV: some View {

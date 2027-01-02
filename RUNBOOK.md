@@ -262,7 +262,7 @@ Check what is listed before deleting it.
 **Programs**
 
 - The settings show the version and location of ffmpeg and MakeMKV. They are checked at the start and whenever the app comes to the front.
-- When ffmpeg, MakeMKV or MKVToolNix is missing or doesn't start, a message at the start shows how to install it, with the command to copy. A switch in the message turns this off. Remuse > **Install Missing Programs…** shows it again at any time. While ffmpeg is missing, a notice also stays at the bottom of the window.
+- When ffmpeg, MakeMKV or MKVToolNix is missing or doesn't start, a message at the start shows how to install it, with the command to copy. A switch in the message turns this off. Remuse > **Install Missing Programs…** shows it again at any time. It also has the command for the optional `dovi_tool` from Homebrew, until that is installed. Nothing is reported as missing without it, because Remuse includes one. While ffmpeg is missing, a notice also stays at the bottom of the window.
 - *"ffmpeg does not start":* usually after a Homebrew update. Run `brew reinstall ffmpeg`.
 
 **Discs**

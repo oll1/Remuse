@@ -49,10 +49,13 @@ public struct ToolStatus: Sendable, Equatable {
         return result!
     }
 
+    private static let includedPath = "Included in Remuse"
+    public var isIncluded: Bool { path == Self.includedPath }
+
     /// The included one, or a newer one from Homebrew
     public static func doviTool() async -> ToolStatus {
         guard let tool = try? await DoviTool.shared.choice() else { return .init(name: "dovi_tool", state: .missing, path: "") }
-        return .init(name: "dovi_tool", state: .found(version: tool.version), path: tool.isIncluded ? "Included in Remuse" : tool.url.path)
+        return .init(name: "dovi_tool", state: .found(version: tool.version), path: tool.isIncluded ? includedPath : tool.url.path)
     }
 
     /// Only needed for checksums and details in MKVs
